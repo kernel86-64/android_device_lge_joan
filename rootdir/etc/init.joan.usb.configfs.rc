@@ -2,6 +2,7 @@
 # Android UsbHandlerLegacy owns sys.usb.config. These device-specific rules
 # use mainline FunctionFS names and set descriptors before binding the UDC.
 service vendor.joan_adb_suspend /vendor/bin/joan_adb_suspend
+    seclabel u:r:su:s0
     class core
     user system
     group system

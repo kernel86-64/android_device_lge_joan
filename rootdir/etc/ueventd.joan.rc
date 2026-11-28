@@ -57,3 +57,6 @@ firmware_directories /vendor/firmware/
 /sys/devices/platform/soc@0/5800000.remoteproc/remoteproc/remoteproc*/5800000.remoteproc:glink-edge/5800000.remoteproc:glink-edge.IPCRTR.-1.-1/9-*/iio:device* in_pressure_sampling_frequency   0664 system system
 /sys/devices/platform/soc@0/5800000.remoteproc/remoteproc/remoteproc*/5800000.remoteproc:glink-edge/5800000.remoteproc:glink-edge.IPCRTR.-1.-1/9-*/iio:device* in_illuminance_sampling_frequency 0664 system system
 /sys/devices/platform/soc@0/5800000.remoteproc/remoteproc/remoteproc*/5800000.remoteproc:glink-edge/5800000.remoteproc:glink-edge.IPCRTR.-1.-1/9-*/iio:device* current_timestamp_clock 0664 system system
+
+/dev/kgsl-3d0 0666 system graphics
+/dev/ion 0666 system graphics

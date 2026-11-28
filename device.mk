@@ -109,45 +109,39 @@ $(call soong_config_set,lineage_recovery,bootloader_message_offset,128)
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/displayconfig/display_port_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/displayconfig/display_port_0.xml
 
-# Graphics: Mesa freedreno (prebuilt, see prebuilts/mesa), minigbm, drm_hwcomposer
-$(call soong_config_set,minigbm,platform,msm)
+# Working Adreno/KGSL stack, with DRM/MSM owning the display only.
+# Android 17 otherwise rejects the working HIDL mapper 2.1 in libui.
+$(call soong_config_set_bool,libui,legacy_gralloc,true)
 PRODUCT_PACKAGES += \
-    android.hardware.graphics.allocator-service.minigbm \
-    mapper.minigbm \
-    gralloc.minigbm \
-    com.android.hardware.graphics.composer.drm_hwcomposer
+    android.hardware.graphics.allocator@2.0-service \
+    android.hardware.graphics.allocator@2.0-impl \
+    android.hardware.graphics.mapper@2.0-impl-2.1 \
+    android.hardware.composer.hwc3-service.drm_joan
 
+$(call inherit-product, vendor/lge/joan/adreno/adreno-vendor.mk)
 PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/prebuilts/mesa/lib64/libEGL_mesa.so:$(TARGET_COPY_OUT_VENDOR)/lib64/egl/libEGL_mesa.so \
-    $(LOCAL_PATH)/prebuilts/mesa/lib64/libGLESv1_CM_mesa.so:$(TARGET_COPY_OUT_VENDOR)/lib64/egl/libGLESv1_CM_mesa.so \
-    $(LOCAL_PATH)/prebuilts/mesa/lib64/libGLESv2_mesa.so:$(TARGET_COPY_OUT_VENDOR)/lib64/egl/libGLESv2_mesa.so \
-    $(LOCAL_PATH)/prebuilts/mesa/lib64/libgallium_dri.so:$(TARGET_COPY_OUT_VENDOR)/lib64/libgallium_dri.so \
+    $(LOCAL_PATH)/graphics/joan_graphics_boot.sh:$(TARGET_COPY_OUT_VENDOR)/bin/joan_graphics_boot.sh \
+    $(LOCAL_PATH)/graphics/joan-graphics-boot.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/joan-graphics-boot.rc \
     frameworks/native/data/etc/android.hardware.opengles.aep.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.opengles.aep.xml
 
 PRODUCT_VENDOR_PROPERTIES += \
-    ro.hardware.egl=mesa \
-    ro.hardware.gralloc=minigbm \
+    ro.hardware.egl=adreno \
+    ro.hardware.gralloc=msm8998 \
     ro.hardware.hwcomposer=drm \
+    ro.hardware.vulkan=msm8998 \
     ro.opengles.version=196610 \
+    debug.gralloc.gfx_ubwc_disable=0 \
+    vendor.gralloc.disable_ubwc=0 \
+    vendor.hwc.drm.device=/dev/dri/joan-display \
+    ro.vendor.hwc.use_overlay_planes=1 \
     debug.hwui.renderer=skiagl \
     debug.renderengine.backend=skiaglthreaded \
     ro.surface_flinger.max_frame_buffer_acquired_buffers=3
 
-# Report UI/compositor frame deadlines through the Power HAL's ADPF sessions.
 PRODUCT_SYSTEM_PROPERTIES += \
     debug.hwui.use_hint_manager=true \
-    debug.sf.enable_adpf_cpu_hint=true
-
-# Linear buffers only for now: with UBWC render targets on scanout the
-# panel stays black (fbcon's linear buffer works). Revisit UBWC later.
-PRODUCT_VENDOR_PROPERTIES += vendor.minigbm.debug=nocompression
-
-# No vendor ashmem driver: the kernel builds the memfd-backed ashmem shim,
-# and Android 17's libcutils takes sys.use_memfd=true directly.
-PRODUCT_SYSTEM_PROPERTIES += sys.use_memfd=true
-
-# No Vulkan on Adreno 5xx with Mesa (turnip is a6xx+).
-PRODUCT_VENDOR_PROPERTIES += ro.hardware.vulkan=none
+    debug.sf.enable_adpf_cpu_hint=true \
+    sys.use_memfd=true
 
 # Health (battery from the PMI8998 fuel gauge via power_supply)
 PRODUCT_PACKAGES += \

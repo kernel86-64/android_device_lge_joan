@@ -14,7 +14,7 @@ Qualcomm's open KGSL driver on top of the same kernel.
 > cellular modem (baseband, IMEI, network registration), audio and the
 > ES9218P Quad DAC, all three cameras, the torch with the Quick Settings
 > strength slider, the sensors, haptics, battery/charging and ADB. SELinux is
-> still permissive, and fingerprint, GPS, VoLTE validation and USB Type-C
+> still permissive, and GPS, VoLTE validation and USB Type-C
 > role switching are missing (see below). Treat it as a testing build, not a
 > daily driver.
 
@@ -41,6 +41,7 @@ has tried them.
 | Battery, charging | PMI8998 fuel gauge via `qcom-battery`; charging and 3 GB zram swap |
 | CPU, GPU and memory scaling | CPU to 2.4576 GHz, GPU to 710 MHz, DDR follows CPU load through BWMON/OPP |
 | USB / ADB | Configfs gadgets; USB debugging is off until enabled in Developer options |
+| TrustZone / fingerprint | QSEE listeners, hardware Gatekeeper and FPC1020 fingerprint through AIDL wrappers |
 | Recovery | LineageOS recovery; ADB sideload works |
 
 ## What does not work yet
@@ -48,7 +49,6 @@ has tried them.
 | Area | State |
 |---|---|
 | SELinux | Permissive (policy for the new HALs is not written yet) |
-| Fingerprint | Not working (the stock HAL needs Qualcomm's secure environment) |
 | GPS | No GNSS HAL |
 | VoLTE | Not validated: the modem registers and data attaches, but the IMS/VoLTE path is untested |
 | USB Type-C | Role and alt-mode switching not ported (`qcom_smbx` / PMIC Type-C are missing) |
@@ -72,10 +72,13 @@ never touch per-context SMMU registers once the global registers are secured
 `ADRENO_DEVICE_GPMU_INITIALIZED` before the RBBM software reset so the GPMU
 is re-initialised.
 
-This stack is experimental and currently deployed outside the default ROM
-image. A plain build from this device tree uses the Mesa freedreno path
-(OpenGL ES 3.1, no Vulkan); the KGSL modules and userspace pieces are not yet
-wired into the product makefiles.
+The default product installs this KGSL/ION stack, the Qualcomm gralloc 2.1
+mapper and allocator 2.0, and the joan HWC3 service. `joan_graphics_boot.sh`
+loads the modules and selects `/dev/dri/joan-display` before graphics startup.
+The product enables `libui.legacy_gralloc` for both system and vendor libui,
+so Android 17 accepts the working HIDL mapper 2.1.
+Random reboots remain under investigation; this reproduces the current
+experimental stack, including that known limitation.
 
 ## Building
 
@@ -90,13 +93,13 @@ curl -o .repo/local_manifests/joan.xml \
   https://raw.githubusercontent.com/kernel86-64/android_device_lge_joan/lineage-24.0/local_manifest.xml
 repo sync -c -j8
 
-# The joan kernel patches on top of ACK, plus a few fixes outside the
-# device tree (recovery, USB, Wi-Fi HAL, Bluetooth, OTA tooling). Re-run
+# Fixes outside the device tree (recovery, USB, Wi-Fi HAL, Bluetooth,
+# graphics allocator/composer, OTA tooling). Re-run
 # after every repo sync.
 device/lge/joan/apply-patches.sh
 
 source build/envsetup.sh
-breakfast joan
+lunch lineage_joan-cp2a-userdebug
 m bacon
 ```
 
@@ -113,14 +116,23 @@ Subsequent builds must reuse the existing `out` and ccache. Do not run
 explicitly requests it. Use the same SISO build path for builds and tests;
 do not run standalone Ninja against this `out`.
 
-The kernel is the Android Common Kernel `android-mainline-7.3` (the v7.3
-merge, `d9ee36f9bbc0`, pinned by the manifest into `kernel/lge/joan-7.3`),
-plus the joan patch series in `patches/kernel/lge/joan-7.3/`: ShapeShifter499's
-mainline V30 port, squashed per subsystem, and the fixes this port needed.
-`apply-patches.sh` applies the series (59 patches, `BASE`/`TREE` checked) and
-the kernel is built as part of the ROM with LineageOS's clang. The output is
-`out/target/product/joan/lineage-24.0-*-UNOFFICIAL-joan.zip`, together with
-`boot.img` and `recovery.img`.
+The manifest pins the complete `port-7.3-android` joan kernel from
+`kernel86-64/android_kernel_lge_joan` and the external KGSL and ION sources.
+Lineage's `TARGET_KERNEL_EXT_MODULES` builds and installs `msm_kgsl.ko`,
+`ion_legacy.ko`, `qseecom_joan.ko` and `fpc1020_tee.ko` alongside in-tree
+modules, including `sg.ko` with the legacy UFS RPMB ioctl. No module or HAL
+needs to be copied from a developer's `/tmp` or flashed by hand.
+
+The old ACK kernel series under `patches/kernel/lge/joan-7.3` is historical;
+`apply-patches.sh` skips it and checks the pinned kernel instead. When
+updating an existing checkout, replace `.repo/local_manifests/joan.xml`
+with the current `local_manifest.xml`, then sync the new module projects.
+
+The output is `out/target/product/joan/lineage-24.0-*-UNOFFICIAL-joan.zip`,
+together with `boot.img` and `recovery.img`. The camera remains the in-tree
+`camera.joan` wrapper over the supplied libcamera prebuilts, with VCM and
+VL53L0X autofocus support. TZ userspace and graphics blobs come from the
+vendor tree. FBE and the partition layout are unchanged.
 
 The RPM interconnect caches acknowledged average-bandwidth votes by node
 and context. This removes redundant synchronous RPM messages from CPU OPP
@@ -213,10 +225,10 @@ anything. They hold your IMEI and calibration.
 | Path | Repository |
 |---|---|
 | `device/lge/joan` | [android_device_lge_joan](https://github.com/kernel86-64/android_device_lge_joan) |
-| `kernel/lge/joan-7.3` | ACK [kernel/common](https://android.googlesource.com/kernel/common) at `d9ee36f9bbc0` + `patches/kernel/lge/joan-7.3/` |
+| `kernel/lge/joan-7.3` | [android_kernel_lge_joan](https://github.com/kernel86-64/android_kernel_lge_joan), pinned `port-7.3-android` revision |
 | `vendor/lge/joan` | [proprietary_vendor_lge_joan](https://github.com/kernel86-64/proprietary_vendor_lge_joan) |
 | libcamera prebuilts | in-tree `prebuilts/libcamera`, built from libcamera with the joan pipeline |
-| KGSL / ION (experimental) | [kgsl_joan](https://github.com/kernel86-64/kgsl_joan) (branch `joan-7.3`) and [ion_legacy](https://github.com/kernel86-64/ion_legacy) |
+| KGSL / ION (default, experimental) | [kgsl_joan](https://github.com/kernel86-64/kgsl_joan) (branch `joan-7.3`) and [ion_legacy](https://github.com/kernel86-64/ion_legacy) |
 
 ## Credits
 
