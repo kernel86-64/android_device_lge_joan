@@ -24,6 +24,10 @@
   <!-- apply-patches.sh applies plain diffs to these projects, so pin them to
        the revisions the diffs were generated against. Keep the build/make
        linkfiles: they create build/envsetup.sh, build/core and friends. -->
+  <remove-project name="platform/prebuilts/misc" />
+  <project path="prebuilts/misc" name="platform/prebuilts/misc"
+           remote="aosp" revision="be7c3a630b5dc5eb3260035d77a81b2f322754f8" />
+
   <remove-project name="LineageOS/android_vendor_lineage" />
   <project path="vendor/lineage" name="LineageOS/android_vendor_lineage"
            remote="github" revision="5a1814d916321aecb72d60d13b5e52bc719251bd" />

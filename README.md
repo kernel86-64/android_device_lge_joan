@@ -108,7 +108,7 @@ github.com/kernel86-64 and pins the projects that `apply-patches.sh` patches
 (`build/make`, `build/soong`, `bootable/recovery`, `frameworks/base`,
 `external/drm_hwcomposer`, `frameworks/opt/net/wifi`, `hardware/interfaces`,
 `device/lineage/sepolicy`, `hardware/lineage/interfaces`,
-`packages/apps/Aperture`, `vendor/lineage`) to the revisions their diffs were generated
+`packages/apps/Aperture`, `vendor/lineage`, `prebuilts/misc`) to the revisions their diffs were generated
 against, so the tree stays reproducible as `lineage-24.0` moves.
 
 Subsequent builds must reuse the existing `out` and ccache. Do not run

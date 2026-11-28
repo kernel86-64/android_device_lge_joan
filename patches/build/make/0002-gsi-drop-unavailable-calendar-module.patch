@@ -1,0 +1,12 @@
+diff --git a/target/product/gsi/Android.bp b/target/product/gsi/Android.bp
+index 8fd7928..5b38739 100644
+--- a/target/product/gsi/Android.bp
++++ b/target/product/gsi/Android.bp
+@@ -201,7 +201,6 @@ android_system_image {
+         "preinstalled-packages-platform-telephony-system-ext.xml",
+ 
+         // handheld_product
+-        "Calendar",
+         "Contacts",
+         "DeskClock",
+         "Gallery2",
