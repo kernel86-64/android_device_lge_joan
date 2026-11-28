@@ -61,6 +61,7 @@ TARGET_KERNEL_CONFIG := joan_defconfig
 TARGET_KERNEL_VERSION := 7.3
 # kbuild modules are installed by Lineage kernel.mk alongside in-tree modules.
 TARGET_KERNEL_EXT_MODULE_ROOT := $(DEVICE_PATH)
+TARGET_KERNEL_EXT_MODULES_USE_MO := true
 TARGET_KERNEL_EXT_MODULES := \
     modules/ion_legacy:kbuild \
     modules/kgsl_joan:kbuild \
@@ -121,7 +122,9 @@ TARGET_RELEASETOOLS_EXTENSIONS := $(DEVICE_PATH)/releasetools
 BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/vendor
 
 # VINTF
-DEVICE_MANIFEST_FILE := $(DEVICE_PATH)/manifest.xml
+DEVICE_MANIFEST_FILE := \
+    $(DEVICE_PATH)/manifest.xml \
+    vendor/lge/joan/adreno/vendor/etc/vintf/manifest/joan-legacy-gralloc.xml
 DEVICE_FRAMEWORK_COMPATIBILITY_MATRIX_FILE := $(DEVICE_PATH)/framework_compatibility_matrix.xml
 
 # Wi-Fi (ath10k-snoc, upstream nl80211)

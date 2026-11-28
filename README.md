@@ -108,7 +108,7 @@ github.com/kernel86-64 and pins the projects that `apply-patches.sh` patches
 (`build/make`, `build/soong`, `bootable/recovery`, `frameworks/base`,
 `external/drm_hwcomposer`, `frameworks/opt/net/wifi`, `hardware/interfaces`,
 `device/lineage/sepolicy`, `hardware/lineage/interfaces`,
-`packages/apps/Aperture`) to the revisions their diffs were generated
+`packages/apps/Aperture`, `vendor/lineage`) to the revisions their diffs were generated
 against, so the tree stays reproducible as `lineage-24.0` moves.
 
 Subsequent builds must reuse the existing `out` and ccache. Do not run
@@ -120,7 +120,9 @@ The manifest pins the complete `port-7.3-android` joan kernel from
 `kernel86-64/android_kernel_lge_joan` and the external KGSL and ION sources.
 Lineage's `TARGET_KERNEL_EXT_MODULES` builds and installs `msm_kgsl.ko`,
 `ion_legacy.ko`, `qseecom_joan.ko` and `fpc1020_tee.ko` alongside in-tree
-modules, including `sg.ko` with the legacy UFS RPMB ioctl. No module or HAL
+modules, including `sg.ko` with the legacy UFS RPMB ioctl. External module
+objects live under `out/.../KERNEL_OBJ/external`, so sources remain read-only
+in the Android build sandbox. No module or HAL
 needs to be copied from a developer's `/tmp` or flashed by hand.
 
 The old ACK kernel series under `patches/kernel/lge/joan-7.3` is historical;

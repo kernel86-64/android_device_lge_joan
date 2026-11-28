@@ -1,0 +1,51 @@
+diff --git a/build/soong/generator/variables.go b/build/soong/generator/variables.go
+index 8485f94..0dcfafe 100644
+--- a/build/soong/generator/variables.go
++++ b/build/soong/generator/variables.go
+@@ -1,8 +1,6 @@
+ package generator
+ 
+ import (
+-	"fmt"
+-
+ 	"android/soong/android"
+ )
+ 
+@@ -13,10 +11,14 @@ func lineageExpandVariables(ctx android.ModuleContext, in string) string {
+ 		if lineageVars.IsSet(name) {
+ 			return lineageVars.String(name), nil
+ 		}
+-		// This variable is not for us, restore what the original
+-		// variable string will have looked like for an Expand
+-		// that comes later.
+-		return fmt.Sprintf("$(%s)", name), nil
++		/*
++		 * The same Android.bp is analysed for the aosp_arm64 SDK
++		 * variant, where lineageVarsPlugin is not configured at all.
++		 * Expanding an unset variable there aborts the whole soong
++		 * pass, so leave it empty; the module is not built in that
++		 * variant anyway.
++		 */
++		return "", nil
+ 	})
+ 
+ 	if err != nil {
+diff --git a/config/BoardConfigSoong.mk b/config/BoardConfigSoong.mk
+index 9b0598d..c434f86 100644
+--- a/config/BoardConfigSoong.mk
++++ b/config/BoardConfigSoong.mk
+@@ -1,5 +1,14 @@
+ PATH_OVERRIDE_SOONG := $(shell echo $(TOOLS_PATH_OVERRIDE))
+ 
++# The kernel out prefix must be defined before EXPORT_TO_SOONG is evaluated:
++# the definition in BoardConfigKernel.mk is included after this file, so it
++# would otherwise reach soong empty and lineage_generator would reject it.
++OUT_DIR_PREFIX := $(shell echo $(OUT_DIR) | sed -e 's|/target/.*$$||g')
++KERNEL_BUILD_OUT_PREFIX :=
++ifeq ($(OUT_DIR_PREFIX),out)
++    KERNEL_BUILD_OUT_PREFIX := $(BUILD_TOP)/
++endif
++
+ # Add variables that we wish to make available to soong here.
+ EXPORT_TO_SOONG := \
+     KERNEL_ARCH \
