@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- LG V30 (joan) on LineageOS 24.0 with a mainline-based Linux 7.3 kernel.
      Copy into .repo/local_manifests/ of a lineage-24.0 tree, repo sync, then
-     run device/lge/joan/apply-patches.sh (it also applies the kernel series).
+     run device/lge/joan/apply-patches.sh.
      Everything joan-specific is hosted on github.com/kernel86-64. -->
 <manifest>
   <remote name="ack" fetch="https://android.googlesource.com" />
@@ -9,13 +9,17 @@
   <project path="device/lge/joan" name="kernel86-64/android_device_lge_joan"
            remote="github" revision="lineage-24.0" />
   <project path="vendor/lge/joan" name="kernel86-64/proprietary_vendor_lge_joan"
-           remote="github" revision="lineage-24.0" />
+           remote="github" revision="9b62187f6fbc57baa6f9756533c987fcc7a3d8dd" upstream="lineage-24.0" />
 
-  <!-- ACK android-mainline-7.3 (the v7.3 merge); the joan 7.3 patches live
-       in device/lge/joan/patches/kernel/lge/joan-7.3. -->
-  <project path="kernel/lge/joan-7.3" name="kernel/common" remote="ack"
-           revision="d9ee36f9bbc0b49f04f192bd19e10a0651503732"
-           upstream="android-mainline-7.3" clone-depth="1" />
+  <!-- Tested joan kernel and external modules; pin complete source revisions. -->
+  <project path="kernel/lge/joan-7.3" name="kernel86-64/android_kernel_lge_joan"
+           remote="github" revision="fcb7e382ebfa51cad87a3853fab65f223f0cd46a"
+           upstream="port-7.3-android" />
+  <project path="device/lge/joan/modules/ion_legacy" name="kernel86-64/ion_legacy"
+           remote="github" revision="a8cade0b419b83bfa1e46e38c21ca68e33c70875"
+           upstream="main" />
+  <project path="device/lge/joan/modules/kgsl_joan" name="kernel86-64/kgsl_joan"
+           remote="github" revision="62a4f88fbfc1917ee02b09d2099a767c2f2dd863" upstream="joan-7.3" />
 
   <!-- apply-patches.sh applies plain diffs to these projects, so pin them to
        the revisions the diffs were generated against. Keep the build/make
@@ -42,6 +46,10 @@
   <remove-project name="platform/external/drm_hwcomposer" />
   <project path="external/drm_hwcomposer" name="platform/external/drm_hwcomposer"
            remote="aosp" revision="87daba89b05fabc7f1e9316e3f283f19fd0c45cd" />
+
+  <remove-project name="LineageOS/android_frameworks_native" />
+  <project path="frameworks/native" name="LineageOS/android_frameworks_native"
+           remote="github" revision="a96adf2c6e62dbb22299cd83bbb9ea4bc569e985" />
 
   <remove-project name="LineageOS/android_frameworks_base" />
   <project path="frameworks/base" name="LineageOS/android_frameworks_base"

@@ -45,6 +45,7 @@ BOARD_KERNEL_CMDLINE := \
     androidboot.selinux=permissive \
     firmware_class.path=/vendor/firmware \
     loop.max_part=7 \
+    msm.separate_gpu_kms=1 \
     log_buf_len=4M \
     loglevel=4 \
     androidboot.joan.logcat_kmsg=0
@@ -58,6 +59,12 @@ BOARD_KERNEL_APPEND_DTBS := qcom/msm8998-lg-joan.dtb
 TARGET_KERNEL_SOURCE := kernel/lge/joan-7.3
 TARGET_KERNEL_CONFIG := joan_defconfig
 TARGET_KERNEL_VERSION := 7.3
+# kbuild modules are installed by Lineage kernel.mk alongside in-tree modules.
+TARGET_KERNEL_EXT_MODULE_ROOT := $(DEVICE_PATH)
+TARGET_KERNEL_EXT_MODULES := \
+    modules/ion_legacy:kbuild \
+    modules/kgsl_joan:kbuild \
+    qseecom/kmod:kbuild
 # Modules: everything the kernel build produces goes to /vendor/lib/modules;
 # init.joan.rc loads the firmware-dependent ones after /vendor is up.
 BOARD_VENDOR_KERNEL_MODULES_LOAD := \

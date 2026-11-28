@@ -43,6 +43,18 @@ apply_series() {
 
 while IFS= read -r dir; do
     project=${dir#"$PATCHES"/}
+    # The manifest now fetches the complete, pinned joan kernel.
+    # Retain the historical ACK series for reference only.
+    if [[ $project == kernel/lge/joan-7.3 ]]; then
+        expected=$(python3 -c 'import sys,xml.etree.ElementTree as E; print(next(p.get("revision") for p in E.parse(sys.argv[1]).getroot().findall("project") if p.get("path") == "kernel/lge/joan-7.3"))' "$(dirname "$0")/local_manifest.xml")
+        if git -C "$TOP/$project" merge-base --is-ancestor "$expected" HEAD; then
+            echo "pinned   $project ($expected)"
+        else
+            echo "FAILED   $project does not contain the pinned kernel; update the local manifest and repo sync"
+            status=1
+        fi
+        continue
+    fi
     if [[ ! -d $TOP/$project ]]; then
         echo "MISSING  $project (is this the top of a lineage-24.0 tree?)"
         status=1

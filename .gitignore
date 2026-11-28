@@ -1,2 +1,5 @@
 adb_keys
 __pycache__/
+
+/modules/ion_legacy/
+/modules/kgsl_joan/
