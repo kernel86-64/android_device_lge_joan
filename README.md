@@ -87,10 +87,8 @@ You need a normal LineageOS 24.0 build environment
 
 ```sh
 mkdir lineage && cd lineage
-repo init -u https://github.com/LineageOS/android.git -b lineage-24.0 --git-lfs
-mkdir -p .repo/local_manifests
-curl -o .repo/local_manifests/joan.xml \
-  https://raw.githubusercontent.com/kernel86-64/android_device_lge_joan/lineage-24.0/local_manifest.xml
+repo init -u https://github.com/kernel86-64/android_device_lge_joan.git \
+  -b lineage-24.0 -m reproducible-manifest.xml --git-lfs
 repo sync -c -j8
 
 # Fixes outside the device tree (recovery, USB, Wi-Fi HAL, Bluetooth,
@@ -103,18 +101,27 @@ lunch lineage_joan-cp2a-userdebug
 m bacon
 ```
 
-The manifest pulls `device/lge/joan` and `vendor/lge/joan` from
-github.com/kernel86-64 and pins the projects that `apply-patches.sh` patches
-(`build/make`, `build/soong`, `bootable/recovery`, `frameworks/base`,
-`external/drm_hwcomposer`, `frameworks/opt/net/wifi`, `hardware/interfaces`,
-`device/lineage/sepolicy`, `hardware/lineage/interfaces`,
-`packages/apps/Aperture`, `vendor/lineage`, `prebuilts/misc`) to the revisions their diffs were generated
-against, so the tree stays reproducible as `lineage-24.0` moves.
+`reproducible-manifest.xml` freezes all 1,245 projects to the exact commits
+used for this build, including the complete kernel, vendor blobs and external
+modules. Apply the tracked platform patches after syncing. The device project
+is pinned to `e646ef6e71b5e3df453dac4f912b7147fabe6610`, the compiled source
+revision; the later documentation/manifest commit does not change build inputs.
+The pinned build was validated incrementally against the existing `out`;
+a separate build from an empty checkout has not been run.
+
+`local_manifest.xml` remains available for development with the upstream
+LineageOS manifest. It pins the device dependencies and patched projects,
+but other platform projects follow upstream; use the full manifest above
+to reproduce this snapshot.
 
 Subsequent builds must reuse the existing `out` and ccache. Do not run
 `clean`, `clobber`, `installclean`, or remove build state unless the user
 explicitly requests it. Use the same SISO build path for builds and tests;
-do not run standalone Ninja against this `out`.
+do not run standalone Ninja against this `out`. Before running an incremental
+build, inspect a dry run for the specific changed targets. Do not start
+`m bacon` if its dependency graph schedules a broad platform rebuild; use
+the existing intermediates and the required packaging actions instead.
+The `m bacon` example above is for a new checkout.
 
 The manifest pins the complete `port-7.3-android` joan kernel from
 `kernel86-64/android_kernel_lge_joan` and the external KGSL and ION sources.
