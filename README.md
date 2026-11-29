@@ -21,7 +21,7 @@ intermittent reboots. Other V30 variants have not been hardware-validated.
 | Touch / buttons | Working, including wake/unlock; touch alignment across repeated resolution changes still needs a dedicated test |
 | Wi-Fi | ath10k/WCN3990 connects and passes traffic; 2.4 and 5 GHz were tested |
 | Bluetooth | Working through btqca/hci_uart; occasional `Frame reassembly failed (-84)` remains in the log |
-| Modem | qcrild/netmgrd/QRTR, baseband/IMEI and network registration; keep the phone's matching H930DS modem firmware; full calls/SMS/data/IMS coverage is not established by registration alone |
+| Modem | qcrild/netmgrd/QRTR; modem operation was tested and reported fully working by the owner; VoLTE remains untested because the test SIM does not support it; retain matching H930DS modem firmware |
 | Audio | LG-V30 ALSA card, TFA9872 speaker and Android audio HAL; ES9218P Quad DAC controls and 24-bit path are present; headphone quality has not been validated by ear |
 | Cameras | Three cameras through libcamera/CAMSS, preview and photos; BU24235 VCM and VL53L0X-assisted autofocus are integrated; camera video and screen recording were confirmed with the local Codec2 setting described below |
 | Flashlight | Framework Quick Settings torch, strength slider and camera flash; implemented through the camera wrapper |
