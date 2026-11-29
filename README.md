@@ -34,6 +34,12 @@ intermittent reboots. Other V30 variants have not been hardware-validated.
 
 ## Open issues and validation limits
 
+- **Hardware video / Venus:** the old driver fails early firmware lookup;
+  manually probing after vendor is mounted reset the test phone on 2026-11-29.
+  MSM8998 fixes from the donor are now ported in source, with manual module
+  loading and an opt-in V4L2 Codec2 integration. Only dry-run/static checks
+  have passed; the port has not been built, installed or validated. See
+  [media/venus/README.md](media/venus/README.md).
 - **Intermittent reboots:** historically about every 30 minutes to two hours.
   KGSL/GPU hangs are a hypothesis, not an established cause. Host kernel/logcat
   capture is in progress; a successful short session does not close this issue.

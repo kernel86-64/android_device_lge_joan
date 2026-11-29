@@ -1,0 +1,14 @@
+# Override the package rc (android.hardware.* sorts before joan-*). Probe the
+# driver first; only start this service once Venus V4L2 nodes have appeared.
+service android-hardware-media-c2-v4l2-hal /vendor/bin/hw/android.hardware.media.c2-service-v4l2
+    override
+    disabled
+    class hal
+    user media
+    group mediadrm drmrpc camera
+    ioprio rt 4
+    task_profiles ProcessCapacityHigh
+    setenv MESA_GLSL_CACHE_DISABLE 1
+
+on property:vendor.joan.venus.codec2=1
+    start android-hardware-media-c2-v4l2-hal
