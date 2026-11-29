@@ -33,6 +33,10 @@ void SensorThread::start() {
 }
 
 SensorThread::~SensorThread() {
+    stopAndJoin();
+}
+
+void SensorThread::stopAndJoin() {
     {
         std::unique_lock<std::mutex> lck(lock());
         stop();
@@ -46,7 +50,7 @@ bool SensorThread::isStopped() const {
 }
 
 void SensorThread::join() {
-    mThread.join();
+    if (mThread.joinable()) mThread.join();
 }
 
 void SensorThread::notifyAll() {

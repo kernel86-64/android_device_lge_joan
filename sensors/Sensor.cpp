@@ -75,8 +75,6 @@ SensorBase::SensorBase(int32_t sensorHandle, ISensorsEventCallback* callback, Se
             ALOGE("unsupported sensor type %d", type);
             break;
     }
-
-    mSensorThread.start();
 }
 
 SensorBase::~SensorBase() {
@@ -92,6 +90,8 @@ OperationMode SensorBase::getOperationMode() const {
 }
 
 HWSensorBase::~HWSensorBase() {
+    // Finish polling while the derived object and its IIO resources still exist.
+    mSensorThread.stopAndJoin();
     close(mPollFdIio.fd);
 }
 
@@ -547,7 +547,14 @@ HWSensorBase* HWSensorBase::buildSensor(int32_t sensorHandle, ISensorsEventCallb
         ALOGE("IIO channel index of the sensor %s  is invalid", iio_data.name.c_str());
         return nullptr;
     }
-    return new HWSensorBase(sensorHandle, callback, iio_data, config);
+    auto* sensor = new HWSensorBase(sensorHandle, callback, iio_data, config);
+    if (sensor->mPollFdIio.fd < 0) {
+        delete sensor;
+        return nullptr;
+    }
+    // pollSensor() is virtual: the complete object must exist before it can run.
+    sensor->mSensorThread.start();
+    return sensor;
 }
 
 HWSensorBase::HWSensorBase(int32_t sensorHandle, ISensorsEventCallback* callback,

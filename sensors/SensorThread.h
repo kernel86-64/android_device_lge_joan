@@ -33,6 +33,7 @@ class SensorThread {
     void notifyAll();
     void start();
     void stop();
+    void stopAndJoin();
     std::unique_lock<std::mutex> lock();
     void join();
 
