@@ -69,7 +69,7 @@ TARGET_KERNEL_EXT_MODULES := \
 # Modules: everything the kernel build produces goes to /vendor/lib/modules;
 # init.joan.rc loads the firmware-dependent ones after /vendor is up.
 BOARD_VENDOR_KERNEL_MODULES_LOAD := \
-    venus-core venus-dec venus-enc ipa \
+    ipa \
     hci_uart
 
 TARGET_BOARD_PLATFORM := msm8998

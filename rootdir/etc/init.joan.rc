@@ -35,7 +35,7 @@ on init
     # (see rootdir/bin/joan_rprocs.sh). joan_rprocs loads them, and the QMI
     # clients that need them (ath10k, SLIMbus NGD), after boot_completed.
     exec u:r:vendor_modprobe:s0 -- /vendor/bin/modprobe -a -d /vendor/lib/modules \
-        venus_core venus_dec venus_enc hci_uart
+        hci_uart
     write /dev/cpuset/foreground/cpus 0-7
     write /dev/cpuset/background/cpus 0-3
     write /dev/cpuset/system-background/cpus 0-3
@@ -65,6 +65,12 @@ on post-fs-data
     exec u:r:vendor_modprobe:s0 -- /vendor/bin/modprobe -d /vendor/lib/modules ipa
     # Start only after /data is mounted; capture existing log buffers as well.
     start joan_bootlog
+
+# Venus probe can reset the SoC with the unported MSM8998 power sequence.
+# Keep it manual during bring-up, after vendor firmware is accessible. This
+# volatile property deliberately does not carry an experiment across reboot.
+on property:vendor.joan.venus.enable=1
+    exec_background u:r:vendor_modprobe:s0 root root -- /vendor/bin/modprobe -a -d /vendor/lib/modules venus_core venus_dec venus_enc
 
 on early-boot
     # GPU fences for drm_hwcomposer / Mesa.
