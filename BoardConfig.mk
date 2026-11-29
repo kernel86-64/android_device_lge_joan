@@ -122,9 +122,9 @@ TARGET_RELEASETOOLS_EXTENSIONS := $(DEVICE_PATH)/releasetools
 BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/vendor
 
 # VINTF
-DEVICE_MANIFEST_FILE := \
-    $(DEVICE_PATH)/manifest.xml \
-    vendor/lge/joan/adreno/vendor/etc/vintf/manifest/joan-legacy-gralloc.xml
+# Legacy allocator/mapper are installed as joan-legacy-gralloc.xml by the
+# Adreno product. Do not also merge them into the main device manifest.
+DEVICE_MANIFEST_FILE := $(DEVICE_PATH)/manifest.xml
 DEVICE_FRAMEWORK_COMPATIBILITY_MATRIX_FILE := $(DEVICE_PATH)/framework_compatibility_matrix.xml
 
 # Wi-Fi (ath10k-snoc, upstream nl80211)
