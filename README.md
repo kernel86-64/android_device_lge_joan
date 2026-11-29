@@ -102,12 +102,13 @@ m bacon
 ```
 
 `reproducible-manifest.xml` freezes all 1,245 projects to the exact commits
-used for this build, including the complete kernel, vendor blobs and external
-modules. Apply the tracked platform patches after syncing. The device project
-is pinned to `e646ef6e71b5e3df453dac4f912b7147fabe6610`, the compiled source
-revision; the later documentation/manifest commit does not change build inputs.
-The pinned build was validated incrementally against the existing `out`;
-a separate build from an empty checkout has not been run.
+in this source snapshot, including the complete kernel, vendor blobs and
+external modules. Apply the tracked platform patches after syncing. The device
+project is pinned to `d8b521d73ca67c439ed2133fcea0d633a378a9d9`; the later
+manifest/documentation commit does not change build inputs.
+The VINTF layout passed checkvintf and was tested on H930DS. The sensor thread
+lifetime fix has only passed a dry run; compilation and runtime validation
+are still pending. A separate build from an empty checkout has not been run.
 
 `local_manifest.xml` remains available for development with the upstream
 LineageOS manifest. It pins the device dependencies and patched projects,
@@ -118,9 +119,10 @@ Subsequent builds must reuse the existing `out` and ccache. Do not run
 `clean`, `clobber`, `installclean`, or remove build state unless the user
 explicitly requests it. Use the same SISO build path for builds and tests;
 do not run standalone Ninja against this `out`. Before running an incremental
-build, inspect a dry run for the specific changed targets. Do not start
-`m bacon` if its dependency graph schedules a broad platform rebuild; use
-the existing intermediates and the required packaging actions instead.
+build, inspect a dry run for the specific changed targets. Keep normal build
+targets and their dependency tracking; do not manually assemble images from
+cached intermediates. If the plan schedules a broad platform rebuild, resolve
+the cause before proceeding.
 The `m bacon` example above is for a new checkout.
 
 The manifest pins the complete `port-7.3-android` joan kernel from
