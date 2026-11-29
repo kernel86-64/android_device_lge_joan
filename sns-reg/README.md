@@ -1,31 +1,45 @@
-# Qualcomm Sensor Registry Server
+# Qualcomm Sensor Registry server on joan
 
-Qualcomm Sensor Registry (`SNS_REG`) is a QMI service used by the Snapdragon Sensor Core (SSC) on Qualcomm SoCs such as MSM8996 to get platform-specific sensor data. It is served by the AP, and SSC requests data from it in the form of groups of keys. This server emulates the proprietary sensor daemon used in Android and provides SSC with the data it needs to function.
+The device tree builds this SNS_REG QMI server for the LG V30 H930DS / MSM8998,
+LineageOS 24.0 (Android 17), mainline Linux 7.3. Updated 2026-11-29. It derives
+from [msm8996-mainline/sns-reg](https://gitlab.com/msm8996-mainline/sns-reg),
+but the Android integration here targets MSM8998's SLPI.
 
-This sensor registry server reads a registry file from `/etc/sns-reg.d/registry.conf` to obtain values of keys requested by SSC.
+## Android integration
 
-### Dependencies
-- [qrtr](https://github.com/andersson/qrtr/)
+`Android.bp` builds `/vendor/bin/sns-reg` with libqrtr. `sns-reg.rc` starts
+`vendor.sns-reg` as a core service under system:system before the SLPI requests
+its registry. The current Android implementation in `main.c` reads:
 
-### Compilation and use
-To compile:
-```
-scons
-```
+- `/vendor/etc/sensors/sensor_def_common.conf`
+- `/vendor/etc/sensors/sensor_def_variable.conf`
 
-After placing the registry file in its place, the server can be run:
-```
-sns-reg
-```
-at which point it will publish the sensor registry QMI service and start responding to requests coming from SSC.
+The device product supplies the joan global configuration at the variable
+path. The old standalone `/etc/sns-reg.d/registry.conf` description does not
+apply to this Android server. Without the required registry answers, SLPI's
+Sensor Manager does not expose the expected IIO devices.
 
-## Tools
-A generator tool is available which can generate a plain-text registry with key-value pairs from a proprietary format `sns.reg` binary registry, which is commonly found in `/persist/sensors/sns.reg` in Android. This tool is useful when a device doesn't ship with a working uncompiled registry, which can sometimes be found in `/system/etc/sensors/*.conf`
+The complete path is SLPI/QRTR -> qcom-smgr IIO -> joan IIO sub-HAL -> AIDL
+multihal -> Android SensorService. Six physical sensors register: pressure,
+magnetic field, accelerometer, light, proximity and gyro. Accel/light/proximity
+live events were observed in the current test session; registration alone is
+not a sampling test for the other three.
 
-Key groups are mapped by monitoring QMI messages between the proprietary sensor daemon and SSC, as well as brute-forcing `sensors.qti`, which is used in Android to generate `sns.reg`. To make sure the group mapping stays valid to the QMI messages intercepted, a validator tool is available to check the sizes of mapped groups.
+A separate polling-thread constructor race in `../sensors/` previously aborted
+the entire multihal with `Pure virtual function called!`; the fix delays thread
+start until the sensor is fully constructed and stops it before teardown.
+It is not an SNS_REG mapping error. The current observed boot has not repeated
+that failure, but cold-start repetition and all-sensor tests remain open.
 
-### Compilation
-```
-scons tools
-```
-`sns-reg-generator` and `sns-reg-validator` will be built.
+Build through the existing joan Android product and its retained out/cache;
+inspect a dry run for the `sns-reg` target before compiling. See the main
+[device README](../README.md) for firmware, power, reboot and SELinux limits.
+
+## Upstream registry tools
+
+The upstream SNS_REG project also provides generator/validator tools for
+proprietary `sns.reg` registry formats and mapping QMI key groups. They are
+not part of the Android `sns-reg` module here. This vendored subset has no
+SConstruct, so the old `scons` / `scons tools` instructions do not apply to this
+checkout. Use the upstream project when those standalone tools are needed;
+the joan product directly supplies the two sensor_def files listed above.

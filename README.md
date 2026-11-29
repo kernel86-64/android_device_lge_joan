@@ -1,84 +1,81 @@
-# LineageOS 24.0 (Android 17) for the LG V30 (joan) on a mainline kernel
+# LineageOS 24.0 / Android 17 for LG V30 (joan)
 
-An unofficial LineageOS 24.0 port for the LG V30 (H930/H930DS, MSM8998) that
-runs on a mainline-based **Linux 7.3** kernel instead of LG's 4.4 vendor
-kernel. The display, Wi-Fi, the cellular modem, audio, the cameras and the
-torch use open drivers (MSM DRM, ath10k, qcom SMEM/QRTR, libcamera, ...)
-rather than the old Qualcomm/LG HALs. The Adreno 540 can additionally run on
-Qualcomm's open KGSL driver on top of the same kernel.
+An experimental mainline Linux 7.3 port for the LG V30 H930DS (MSM8998,
+Adreno 540). The current default graphics stack is Qualcomm KGSL and legacy
+ION with DRM/MSM DPU scanout and HWC3. Camera support is the source-built
+`camera.joan` wrapper over supplied libcamera prebuilts, not LG's stock camera HAL.
 
-> **Status: testing build.** The port was brought up on LineageOS 23.2
-> (Android 16) with Linux 6.18 and now builds on LineageOS 24.0 (Android 17)
-> with Linux 7.3. It boots to a usable Android 17 and nearly all hardware
-> works: display and Always-On Display, touch, Wi-Fi on 2.4 and 5 GHz, the
-> cellular modem (baseband, IMEI, network registration), audio and the
-> ES9218P Quad DAC, all three cameras, the torch with the Quick Settings
-> strength slider, the sensors, haptics, battery/charging and ADB. SELinux is
-> still permissive, and GPS, VoLTE validation and USB Type-C
-> role switching are missing (see below). Treat it as a testing build, not a
-> daily driver.
+**Status checked on 2026-11-29:** the H930DS boots an incrementally built
+LineageOS 24.0 ZIP, currently with kernel `7.3.0+ #42`. It reaches the launcher
+without overlayfs or a scratch partition, and existing ext4/FBE userdata has
+been retained. This is a bring-up build with SELinux permissive and unresolved
+intermittent reboots. Other V30 variants have not been hardware-validated.
 
-Tested only on the **H930DS**. Other variants share the hardware, but nobody
-has tried them.
+## Working and partially validated hardware
 
-## What works
-
-| Area | State |
+| Area | Observed state |
 |---|---|
-| Boot to Android 17 | Works |
-| Display | 1440x2880 at 60 Hz, brightness, Always-On Display (off by default) |
-| GPU | Adreno 540 through the out-of-tree KGSL stack: OpenGL ES 3.2 (`V@0490.0`) and Vulkan 1.1.128, including six consecutive sleep/wake/unlock cycles. The in-tree Mesa freedreno path provides OpenGL ES 3.1 without Vulkan |
-| Touch, buttons | Works, including after screen off/on |
-| Modem | MPSS starts and stays running (no watchdog or PS_HOLD resets), baseband and IMEI are read from the phone, the modem registers on the network (`Emergency calls only` without a SIM). VoLTE is not tested |
-| Wi-Fi | ath10k/WCN3990: scans 2.4 and 5 GHz, connects, gets an address and passes traffic |
-| Bluetooth | Works (btqca/hci_uart); `hci0: Frame reassembly failed (-84)` still appears in dmesg |
-| Audio | ALSA card `LG-V30` with 7 PCM devices, TFA9872 speaker amplifier |
-| Quad DAC | ES9218P with digital filter, headphone type and analog volume controls, a Quad DAC tile and a 24-bit link (headphone output not yet tested by ear) |
-| Cameras | All three cameras: preview and photos (libcamera + software ISP on CAMSS) |
-| Flash | Torch from the Quick Settings tile with AOSP's strength slider (long-press), and camera flash |
-| Sensors | Accelerometer, gyroscope, magnetometer, barometer, light, proximity |
-| Vibration | DW7800 haptics with Android effects |
-| Battery, charging | PMI8998 fuel gauge via `qcom-battery`; charging and 3 GB zram swap |
-| CPU, GPU and memory scaling | CPU to 2.4576 GHz, GPU to 710 MHz, DDR follows CPU load through BWMON/OPP |
-| USB / ADB | Configfs gadgets; USB debugging is off until enabled in Developer options |
-| TrustZone / fingerprint | QSEE listeners, hardware Gatekeeper and FPC1020 fingerprint through AIDL wrappers |
-| Recovery | LineageOS recovery; ADB sideload works |
+| Boot / storage | Android 17 boots; ext4 userdata with file-based encryption; correct PIN and credential-encrypted user unlock were verified after restoring TZ listeners |
+| Display | SW43402 OLED, brightness, AOD; current test kernel advertises 1440x2880 and 1080x2160 at about 60 Hz; active FHD and 420 dpi were observed in DisplayManager, including DOZE |
+| GPU / compositor | Adreno 540, KGSL + ION, OpenGL ES 3.2 (`V@0490.0`), Vulkan 1.1.128, DRM/MSM DPU + joan HWC3; limited sleep/wake cycles passed, long-term stability remains open |
+| Touch / buttons | Working, including wake/unlock; touch alignment across repeated resolution changes still needs a dedicated test |
+| Wi-Fi | ath10k/WCN3990 connects and passes traffic; 2.4 and 5 GHz were tested |
+| Bluetooth | Working through btqca/hci_uart; occasional `Frame reassembly failed (-84)` remains in the log |
+| Modem | qcrild/netmgrd/QRTR, baseband/IMEI and network registration; keep the phone's matching H930DS modem firmware; full calls/SMS/data/IMS coverage is not established by registration alone |
+| Audio | LG-V30 ALSA card, TFA9872 speaker and Android audio HAL; ES9218P Quad DAC controls and 24-bit path are present; headphone quality has not been validated by ear |
+| Cameras | Three cameras through libcamera/CAMSS, preview and photos; BU24235 VCM and VL53L0X-assisted autofocus are integrated |
+| Flashlight | Framework Quick Settings torch, strength slider and camera flash; implemented through the camera wrapper |
+| Sensors | Six physical SLPI/IIO sensors are registered: accelerometer, gyro, magnetometer, pressure, light and proximity; live accel/light/proximity events were checked in this session |
+| Vibration | DW7800 and `android.hardware.vibrator-service.joan` are working |
+| TrustZone / PIN | QSEECom, eight listeners, UFS RPMB and hardware Gatekeeper; startup readiness/permissions matter, see below |
+| Fingerprint | FPC1020 TEE HAL initializes and enrollment previously worked; the current handset intermittently reports hardware unavailable when touched; see limitations |
+| USB / recovery | Configfs ADB and Lineage recovery sideload work; USB debugging requires enabling it in Settings on normal installs |
+| Power / charging | PMI8998 fuel gauge/charging, zram, CPU/GPU scaling and DDR BWMON/OPP; full battery-life and long suspend validation remain open |
 
-## What does not work yet
+## Open issues and validation limits
 
-| Area | State |
-|---|---|
-| SELinux | Permissive (policy for the new HALs is not written yet) |
-| GPS | No GNSS HAL |
-| VoLTE | Not validated: the modem registers and data attaches, but the IMS/VoLTE path is untested |
-| USB Type-C | Role and alt-mode switching not ported (`qcom_smbx` / PMIC Type-C are missing) |
-| Camera quality | Software ISP: exposure can oscillate; the 16 MP main rear camera (imx351) is not selectable in the camera app |
-| Vulkan (Mesa) | None (Turnip needs a6xx+); Vulkan is available only through KGSL |
+- **Intermittent reboots:** historically about every 30 minutes to two hours.
+  KGSL/GPU hangs are a hypothesis, not an established cause. Host kernel/logcat
+  capture is in progress; a successful short session does not close this issue.
+- **Fingerprint on this handset:** the FPC HAL returns `FPC_ERROR_INPUT` on
+  capture, and loading its user database also fails after the error. IRQ counts
+  increase on touches and TZ listeners are healthy. A known intermittent flex
+  connection on the test phone is suspected; software/TEE causes are not fully
+  excluded. IRQ activity does not prove that image/SPI transfer is healthy.
+  Do not delete enrolled fingerprints or security state to diagnose it.
+- **TZ startup:** qseecomd can look running while all listener registrations
+  have failed. This made a correct PIN appear wrong. Restarting only qseecomd
+  restored unlock without changing credentials. The local readiness/ueventd
+  fix is present in the current test build but is not in the pinned published
+  code revision below yet.
+- **Sensors:** a constructor race caused `Pure virtual function called!` and
+  restarted the whole multihal. The source fix is published. It has not recurred
+  in the current observed boot; repeated cold-start and all-six-sensor sampling
+  coverage are still needed.
+- **GNSS:** no GNSS HAL has been ported. **IMS/VoLTE** is not validated.
+  **USB-C role/alt-mode switching** is not ported.
+- **Camera quality:** software ISP limitations and oscillating exposure remain;
+  the 16 MP main rear camera is not reliably selectable in the camera app.
+- **Security:** SELinux is permissive. Hardware Gatekeeper and fingerprint use
+  TrustZone, but the product selects the AOSP reference KeyMint service;
+  hardware-backed Android KeyMint/attestation is not a completed port.
+- **Mesa:** freedreno was an alternate OpenGL ES 3.1 path; it is not the current
+  default and does not provide Adreno 540 Vulkan/Turnip support.
 
-## GPU: KGSL and Mesa
+## GPU stack
 
-The Adreno 540 is driven by Qualcomm's open KGSL driver, built out of tree
-from [kgsl_joan](https://github.com/kernel86-64/kgsl_joan) (branch `joan-7.3`)
-with [ion_legacy](https://github.com/kernel86-64/ion_legacy) providing the
-64-bit `/dev/ion` ABI over the mainline dma-buf heaps. It runs with
-`msm.separate_gpu_kms=1`, so DRM owns the display and KGSL owns the GPU:
-OpenGL ES 3.2 (V@0490.0) and Vulkan 1.1.128 work, and the RGB565 scanout
-colours are fixed in `graphics/BufferInfoQcom.cpp`.
+The default stack pairs [kgsl_joan](https://github.com/kernel86-64/kgsl_joan)
+(`joan-7.3`) and [ion_legacy](https://github.com/kernel86-64/ion_legacy) with
+Qualcomm userspace supplied by the vendor tree. `msm.separate_gpu_kms=1`
+lets KGSL own the GPU while DRM/MSM owns the display. The product installs
+allocator 2.0, mapper 2.1 and `android.hardware.composer.hwc3-service.drm_joan`;
+`libui.legacy_gralloc` is enabled for system and vendor libui.
 
-The device-specific kernel changes are in the KGSL tree: skip the 27 MHz
-slumber OPP that the mainline msm8998 DT carries (it has no DDR bandwidth),
-never touch per-context SMMU registers once the global registers are secured
-(otherwise the XPU resets the SoC after the zap shader), and clear
-`ADRENO_DEVICE_GPMU_INITIALIZED` before the RBBM software reset so the GPMU
-is re-initialised.
-
-The default product installs this KGSL/ION stack, the Qualcomm gralloc 2.1
-mapper and allocator 2.0, and the joan HWC3 service. `joan_graphics_boot.sh`
-loads the modules and selects `/dev/dri/joan-display` before graphics startup.
-The product enables `libui.legacy_gralloc` for both system and vendor libui,
-so Android 17 accepts the working HIDL mapper 2.1.
-Random reboots remain under investigation; this reproduces the current
-experimental stack, including that known limitation.
+`joan_graphics_boot.sh` prepares modules/permissions and selects
+`/dev/dri/joan-display`. The buffer-info adapter fixes RGB565 scanout colours.
+The KGSL port skips the unusable 27 MHz slumber OPP, avoids secured per-context
+SMMU writes, and reinitializes the GPMU after an RBBM reset. These bring-up fixes
+do not establish that GPU-related reboots have been eliminated.
 
 ## Building
 
@@ -106,9 +103,16 @@ in this source snapshot, including the complete kernel, vendor blobs and
 external modules. Apply the tracked platform patches after syncing. The device
 project is pinned to `d8b521d73ca67c439ed2133fcea0d633a378a9d9`; the later
 manifest/documentation commit does not change build inputs.
-The VINTF layout passed checkvintf and was tested on H930DS. The sensor thread
-lifetime fix has only passed a dry run; compilation and runtime validation
-are still pending. A separate build from an empty checkout has not been run.
+The published VINTF layout passed checkvintf and was tested on H930DS. The
+sensor lifetime fix is in this revision and the current phone is running a
+later local build; repeated restart testing is still pending. A separate build
+from an empty checkout has not been run.
+
+The live test build and this frozen published snapshot are not identical:
+physical QHD/FHD mode support and the TZ node-readiness/permissions fix remain
+local changes outside the pinned code commits. Documentation commits do not
+publish those source changes. Do not assume that syncing this manifest alone
+reproduces those two later improvements.
 
 `local_manifest.xml` remains available for development with the upstream
 LineageOS manifest. It pins the device dependencies and patched projects,
@@ -161,13 +165,35 @@ and reported `LG-H930` instead of `LG-H930DS`; the modem then rejected its
 model information. Normal boot restored the H930DS parameters and working
 Wi-Fi/modem. Check `ro.boot.vendor.lge.model.name` when comparing boot paths.
 
+### Display resolution
+
+The SW43402 source exposes two physical 60 Hz modes to DRM and HWC:
+1440x2880 (preferred, 560 dpi) and 1080x2160 (420 dpi). The density mapping
+keeps the logical UI size unchanged. Android's existing Display > Screen
+resolution page handles the two modes without a device-specific Settings fork.
+
+FHD uses the panel's `0x3d=1` scaler command, DSC slices of 540x16 and the
+timings from LG's downstream
+[`dsi-panel-sw43402-dynamic-resolution-switching-dv4_0.dtsi`](https://github.com/LineageOS/android_kernel_lge_msm8998/blob/lineage-22.2/arch/arm64/boot/dts/lge/dsi-panel-sw43402-dynamic-resolution-switching-dv4_0.dtsi).
+The MSM DSI host validates per-mode DSC templates without changing the active
+configuration, then selects the template during the mode commit. QHD retains
+the existing 720x16 slices and panel-on sequence.
+
+Both the updated kernel and vendor display configuration are required.
+The local source passed checkpatch, density XML validation, comparison with
+LG's timing tables and a targeted kernel dry run. A later test build (#42)
+advertises both modes and is running FHD at 420 dpi, including AOD/DOZE.
+Repeated switches, touch alignment and long suspend/resume still need testing.
+These kernel/density changes are not part of the published pinned snapshot yet;
+720x1440 is not implemented. The existing Settings page expects two resolutions.
+
 ### Brightness
 
-Android uses a positive linear minimum of `0.0002`. The upstream HWC HLG
-conversion maps it to sysfs level 6, which the panel table maps to DBV 10
-(the low level checked on H930DS). Keep that transfer function: removing it
-distorts the middle of Android's perceptual brightness slider. Maximum
-brightness remains 255 and display-off is handled separately.
+The current overlay and running display report a positive linear minimum
+of `0.003937`. HWC applies its HLG transfer function and the panel driver applies
+the joan DBV lookup table. Keep both the positive minimum and the transfer
+function: changing either alters the slider and can blank the display at low
+levels. The panel backlight range ends at 255; display-off is separate.
 
 The stock physical-nits calibration is disabled because it describes a
 different backlight pipeline. `configs/displayconfig/display_port_0.xml`
@@ -198,24 +224,33 @@ The 7.3 build was verified on an H930DS using the phone's own firmware
 partition: MPSS runs without resets, Wi-Fi scans, connects and passes
 traffic, the modem registers on the network, the three cameras and the
 torch, audio and the sensors work. VoLTE, mobile data throughput and
-suspend/resume still need testing.
+long suspend/resume stability still need testing.
 
-## Installing
+## Installing and updating
 
-1. Unlock the bootloader and install the official
-   **LineageOS 22.2** for joan first. It provides the firmware partitions
-   (modem, DSPs) this build expects.
-2. Flash this build's `recovery.img` to the recovery partition. LG's
-   bootloader only accepts `fastboot flash` when fastboot runs as root
-   (`sudo fastboot flash recovery recovery.img`); from a rooted system,
-   `dd` to `/dev/block/by-name/recovery` works too.
-3. Boot recovery (from LineageOS 22.2: `adb reboot recovery`), choose
-   **Factory reset -> Format data** (LineageOS 22.2's ICE encryption is
-   not compatible), then **Apply update -> ADB sideload** and run
-   `adb sideload lineage-24.0-*-UNOFFICIAL-joan.zip`.
+Use matching LG/official Lineage firmware partitions for your hardware variant.
+The port was tested on H930DS only. Back up modem/modemst1/modemst2/fsg/fsc/persist
+before firmware migration; they contain device-specific calibration and IMEI.
+Do not replace them with another variant's images.
 
-Back up your modem, modemst1/2, fsg, fsc and persist partitions before doing
-anything. They hold your IMEI and calibration.
+For an update of an already working mainline LineageOS 24.0 installation,
+install its matching recovery and sideload the complete OTA ZIP. **Do not format
+userdata for a routine update.** Current updates and the scratch-removal test
+preserved ext4/FBE and the existing PIN. First migration from stock or official
+LineageOS using the old ICE encryption scheme is a separate procedure that may
+require a backed-up Format Data; it is not the update procedure above.
+
+A full ZIP may leave old overlayfs data in scratch. Such files can override a
+new image or conflict with its VINTF declarations. On this test phone they
+caused duplicate gralloc HALs, incorrect vibrator init contents and an audio
+library mismatch. The phone now boots without any overlay mounts; scratch was
+removed while preserving all other logical partition extents. No overlay is
+required for normal use once changes are built into the images. `adb remount`
+can create scratch again; avoid it while verifying a clean installed baseline.
+
+Never clear Gatekeeper, `/data/system_de/0/spblob`, keystore or fingerprint
+user.db as a workaround for Wrong PIN or hardware unavailable. Service presence
+and `ro.crypto.state=encrypted` alone do not prove that credential unlock works.
 
 ## Debugging
 
