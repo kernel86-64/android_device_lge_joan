@@ -27,6 +27,21 @@ requires the kernel S24_LE/32-bit-slot support. Digital filter, headphone type
 and analog attenuation controls are exposed; the default attenuation is -14 dB.
 Saved mixer settings are restored after the delayed ADSP sound card appears.
 
+The ES9218P driver and quaternary MI2S support are already imported in kernel
+commit `1a521d181fdaaf7e58edd09c0b3e67159529efbe`. The ShapeShifter499
+`joan/latest-clean-test` codec source was compared again on 2026-11-29; its
+base implementation is present, with additional local ALSA controls for the
+filter, headphone type and analog attenuation. All controls used by
+`headphones-hifi` and the three settings parameters were found on the phone;
+the codec probes with chip ID 0xd0. No headphones were available for this
+check, so it does not establish working HiFi playback or audible quality.
+
+The Android output profile and primary HAL currently accept **16-bit stereo
+at 48 kHz**. S24_LE on the QUAT backend describes the DAC's link/container;
+it does not make this Android frontend a native 24-bit/high-sample-rate or
+bit-perfect playback path. Those capabilities require further HAL/policy and
+sample-rate/clock work, followed by hardware validation.
+
 Audio services and controls work in the current installed baseline. This is
 not an acoustic validation: headphone output quality has not been checked by
 ear. Route toggling under playback, jack removal/reinsertion and long-running
