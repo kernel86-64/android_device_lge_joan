@@ -1,3 +1,6 @@
+on init
+    mkdir /dev/socket/location 0770 gps gps
+
 on post-fs-data
     mkdir /data/vendor/location 0770 gps gps
     restorecon_recursive /data/vendor/location

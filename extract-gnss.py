@@ -24,6 +24,7 @@ FILES = [
     "lib64/libloc_api_v02.so",
     "lib64/libbatching.so",
     "lib64/libgeofencing.so",
+    "lib64/libdataitems.so",
     "etc/gps.conf",
     "etc/flp.conf",
 ]

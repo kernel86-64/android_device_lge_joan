@@ -52,11 +52,15 @@ intermittent reboots. Other V30 variants have not been hardware-validated.
   restarted the whole multihal. The source fix is published. It has not recurred
   in the current observed boot; repeated cold-start and all-six-sensor sampling
   coverage are still needed.
-- **GNSS:** a local integration now adds the donor standard GNSS 2.1 HAL,
-  its libraries, config, init and VINTF declaration. The modem advertises a
-  QRTR Location service. The new integration has passed static init/VINTF
-  and dependency checks, but has not been built or installed; no real fix
-  is validated. **IMS/VoLTE** is not validated.
+- **GNSS:** the donor GNSS 2.1 HAL now registers and connects to QMI LOC
+  on the test phone. A dynamically loaded dependency (`libdataitems.so`) and
+  `/dev/socket/location` init directory were missing; both are corrected in
+  sources and tested on-device using RAM-only overrides. Tracking starts
+  and the modem returns measurement indications, but indoor testing yielded
+  zero satellites and no real fix. Assisted GPS is disabled on the test phone;
+  the proprietary XTRA/PSDS assistance path is not integrated. These fixes
+  still need a normal build/cold-boot test and an outdoor satellite fix.
+  **IMS/VoLTE** is not validated.
   **USB-C role/alt-mode switching** is not ported.
 - **Camera quality:** software ISP limitations and oscillating exposure remain;
   the 16 MP main rear camera is not reliably selectable in the camera app.
