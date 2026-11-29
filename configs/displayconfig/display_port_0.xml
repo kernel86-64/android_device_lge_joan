@@ -3,6 +3,19 @@
      former lux/backlight targets without quantizing low values to 8 bits. -->
 <displayConfiguration>
     <name>LG V30 SW43402</name>
+    <!-- Keep the same UI size when switching the physical display mode. -->
+    <densityMapping>
+        <density>
+            <width>1080</width>
+            <height>2160</height>
+            <density>420</density>
+        </density>
+        <density>
+            <width>1440</width>
+            <height>2880</height>
+            <density>560</density>
+        </density>
+    </densityMapping>
     <autoBrightness enabled="true">
         <luxToBrightnessMapping>
             <map>

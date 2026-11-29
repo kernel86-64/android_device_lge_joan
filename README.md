@@ -23,7 +23,7 @@ intermittent reboots. Other V30 variants have not been hardware-validated.
 | Bluetooth | Working through btqca/hci_uart; occasional `Frame reassembly failed (-84)` remains in the log |
 | Modem | qcrild/netmgrd/QRTR, baseband/IMEI and network registration; keep the phone's matching H930DS modem firmware; full calls/SMS/data/IMS coverage is not established by registration alone |
 | Audio | LG-V30 ALSA card, TFA9872 speaker and Android audio HAL; ES9218P Quad DAC controls and 24-bit path are present; headphone quality has not been validated by ear |
-| Cameras | Three cameras through libcamera/CAMSS, preview and photos; BU24235 VCM and VL53L0X-assisted autofocus are integrated |
+| Cameras | Three cameras through libcamera/CAMSS, preview and photos; BU24235 VCM and VL53L0X-assisted autofocus are integrated; camera video and screen recording were confirmed with the local Codec2 setting described below |
 | Flashlight | Framework Quick Settings torch, strength slider and camera flash; implemented through the camera wrapper |
 | Sensors | Six physical SLPI/IIO sensors are registered: accelerometer, gyro, magnetometer, pressure, light and proximity; live accel/light/proximity events were checked in this session |
 | Vibration | DW7800 and `android.hardware.vibrator-service.joan` are working |
@@ -52,10 +52,29 @@ intermittent reboots. Other V30 variants have not been hardware-validated.
   restarted the whole multihal. The source fix is published. It has not recurred
   in the current observed boot; repeated cold-start and all-six-sensor sampling
   coverage are still needed.
-- **GNSS:** no GNSS HAL has been ported. **IMS/VoLTE** is not validated.
+- **GNSS:** a local integration now adds the donor standard GNSS 2.1 HAL,
+  its libraries, config, init and VINTF declaration. The modem advertises a
+  QRTR Location service. The new integration has passed static init/VINTF
+  and dependency checks, but has not been built or installed; no real fix
+  is validated. **IMS/VoLTE** is not validated.
   **USB-C role/alt-mode switching** is not ported.
 - **Camera quality:** software ISP limitations and oscillating exposure remain;
   the 16 MP main rear camera is not reliably selectable in the camera app.
+  Camera and screen recording now work in the running session with
+  `debug.stagefright.c2inputsurface=-1`, also added to local `device.mk`.
+  This uses the framework AIDL GraphicBufferSource instead of an absent OMX
+  HAL. A 1080x2160 H.264 screen recording was inspected successfully.
+  Switching to video still causes one camera-session recovery: the wrapper
+  substitutes a zero shutter timestamp without fixing SENSOR_TIMESTAMP.
+  A local source correction keeps both timestamps equal; only its dry run
+  has been checked, and it is not installed on the phone.
+- **Widevine L1:** not integrated. The available donor contains a software L3
+  CDM, with no hardware OEMCrypto library found. Working QSEECom/Gatekeeper
+  does not establish a provisioned Widevine L1 or a protected video path.
+  A local software L3 integration now installs that CDM, DRM 1.3 service,
+  compatibility libraries, init and VINTF fragment. ELF/symbol, init and
+  merged-manifest checks pass; runtime registration, provisioning and DRM
+  playback remain untested because no real build or installation was done.
 - **Security:** SELinux is permissive. Hardware Gatekeeper and fingerprint use
   TrustZone, but the product selects the AOSP reference KeyMint service;
   hardware-backed Android KeyMint/attestation is not a completed port.

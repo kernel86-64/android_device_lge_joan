@@ -3,6 +3,10 @@ on post-fs
 
 on post-fs-data
     mkdir /data/vendor/tzstorage 0770 system system
+    # Module insertion and ueventd node creation are asynchronous.
+    wait /dev/ion 10
+    wait /dev/qseecom 10
+    wait /dev/sg1 10
     start vendor.qseecomd
 
 service vendor.qseecomd /vendor/bin/qseecomd

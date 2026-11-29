@@ -124,7 +124,7 @@ BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/vendor
 # VINTF
 # Legacy allocator/mapper are installed as joan-legacy-gralloc.xml by the
 # Adreno product. Do not also merge them into the main device manifest.
-DEVICE_MANIFEST_FILE := $(DEVICE_PATH)/manifest.xml
+DEVICE_MANIFEST_FILE := $(DEVICE_PATH)/manifest.xml $(DEVICE_PATH)/configs/gnss/gnss.xml $(DEVICE_PATH)/configs/widevine/widevine.xml
 DEVICE_FRAMEWORK_COMPATIBILITY_MATRIX_FILE := $(DEVICE_PATH)/framework_compatibility_matrix.xml
 
 # Wi-Fi (ath10k-snoc, upstream nl80211)

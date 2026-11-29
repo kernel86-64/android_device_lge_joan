@@ -1062,6 +1062,7 @@ class AfController {
 struct InflightRequest {
     uint32_t frame_number = 0;
     bool shutter_sent = false;
+    uint64_t shutter_timestamp = 0;
     bool result_sent = false;
     bool error_request_sent = false;
     std::vector<camera3_stream_buffer_t> pending_buffers;
@@ -1123,6 +1124,7 @@ void proxy_process_capture_result(const camera3_callback_ops_t* cb,
     const camera3_callback_ops_t* fw_cb = nullptr;
     bool need_synth_shutter = false;
     uint64_t synth_ts = 0;
+    uint64_t shutter_ts = 0;
     bool already_errored = false;
 
     {
@@ -1136,13 +1138,23 @@ void proxy_process_capture_result(const camera3_callback_ops_t* cb,
             already_errored = it->second.error_request_sent;
             if (!already_errored && !it->second.shutter_sent &&
                 result->result != nullptr) {
-                // libcamera sent result metadata without a valid shutter
-                // timestamp; synthesize a monotonic shutter so Camera3Device
-                // never stalls 5s in waitUntilDrainedLocked with Timestamp=0.
+                // libcamera sent metadata before a shutter notification. Use
+                // its sensor timestamp, or synthesize one when it is missing,
+                // and keep the result metadata consistent with that shutter.
                 it->second.shutter_sent = true;
                 need_synth_shutter = true;
-                synth_ts = next_boottime_ns(w);
+                camera_metadata_ro_entry_t timestamp{};
+                if (find_camera_metadata_ro_entry(result->result,
+                        ANDROID_SENSOR_TIMESTAMP, &timestamp) == 0 &&
+                    timestamp.count == 1 && timestamp.data.i64[0] > 0) {
+                    synth_ts = timestamp.data.i64[0];
+                    w->last_shutter_ts = std::max(w->last_shutter_ts, synth_ts);
+                } else {
+                    synth_ts = next_boottime_ns(w);
+                }
+                it->second.shutter_timestamp = synth_ts;
             }
+            shutter_ts = it->second.shutter_timestamp;
             if (result->result != nullptr) {
                 it->second.result_sent = true;
             }
@@ -1211,25 +1223,40 @@ void proxy_process_capture_result(const camera3_callback_ops_t* cb,
                 break;
             }
         }
+    }
 
-        if (result->result != nullptr) {
+    if (result->result != nullptr) {
+        camera_metadata_ro_entry_t timestamp{};
+        const bool patch_timestamp = shutter_ts != 0 &&
+                (find_camera_metadata_ro_entry(result->result,
+                        ANDROID_SENSOR_TIMESTAMP, &timestamp) != 0 ||
+                 timestamp.count != 1 ||
+                 timestamp.data.i64[0] != static_cast<int64_t>(shutter_ts));
+        if (w->has_vcm || patch_timestamp) {
             camera_metadata_t* patched =
                     copy_and_grow_metadata(result->result, 8, 128);
             if (patched) {
-                uint8_t af_mode = 0, af_state = 0, lens_state = 0;
-                float focus_dist = 0.0f;
-                AfRegionNorm roi{};
-                w->af.get_result_state(&af_mode, &af_state, &lens_state,
-                                       &focus_dist, &roi);
-                set_or_add_entry(patched, ANDROID_CONTROL_AF_MODE, &af_mode, 1);
-                set_or_add_entry(patched, ANDROID_CONTROL_AF_STATE, &af_state,
-                                 1);
-                set_or_add_entry(patched, ANDROID_LENS_STATE, &lens_state, 1);
-                set_or_add_entry(patched, ANDROID_LENS_FOCUS_DISTANCE,
-                                 &focus_dist, 1);
-                if (roi.has_raw) {
-                    set_or_add_entry(patched, ANDROID_CONTROL_AF_REGIONS,
-                                     roi.raw, 5);
+                if (patch_timestamp) {
+                    const int64_t sensor_ts = static_cast<int64_t>(shutter_ts);
+                    set_or_add_entry(patched, ANDROID_SENSOR_TIMESTAMP,
+                                     &sensor_ts, 1);
+                }
+                if (w->has_vcm) {
+                    uint8_t af_mode = 0, af_state = 0, lens_state = 0;
+                    float focus_dist = 0.0f;
+                    AfRegionNorm roi{};
+                    w->af.get_result_state(&af_mode, &af_state, &lens_state,
+                                           &focus_dist, &roi);
+                    set_or_add_entry(patched, ANDROID_CONTROL_AF_MODE, &af_mode, 1);
+                    set_or_add_entry(patched, ANDROID_CONTROL_AF_STATE, &af_state,
+                                     1);
+                    set_or_add_entry(patched, ANDROID_LENS_STATE, &lens_state, 1);
+                    set_or_add_entry(patched, ANDROID_LENS_FOCUS_DISTANCE,
+                                     &focus_dist, 1);
+                    if (roi.has_raw) {
+                        set_or_add_entry(patched, ANDROID_CONTROL_AF_REGIONS,
+                                         roi.raw, 5);
+                    }
                 }
                 sort_camera_metadata(patched);
 
@@ -1285,7 +1312,12 @@ void proxy_notify(const camera3_callback_ops_t* cb,
             auto it = w->inflight.find(frame);
             if (it != w->inflight.end()) {
                 if (msg->type == CAMERA3_MSG_SHUTTER) {
+                    if (it->second.shutter_sent) {
+                        return;
+                    }
                     it->second.shutter_sent = true;
+                    it->second.shutter_timestamp =
+                            out_msg->message.shutter.timestamp;
                 } else if (msg->type == CAMERA3_MSG_ERROR) {
                     if (msg->message.error.error_code ==
                         CAMERA3_MSG_ERROR_REQUEST) {

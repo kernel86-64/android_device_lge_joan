@@ -80,6 +80,11 @@ PRODUCT_AAPT_PREF_CONFIG := 560dpi
 PRODUCT_AAPT_PREBUILT_DPI := xxxhdpi xxhdpi xhdpi hdpi
 PRODUCT_VENDOR_PROPERTIES += ro.sf.lcd_density=560
 
+# The software Codec2 store has no input-surface factory. Use the framework
+# AIDL GraphicBufferSource instead of falling back to the absent OMX HAL.
+# Both MediaRecorder (camera) and screen recording need this surface.
+PRODUCT_VENDOR_PROPERTIES += debug.stagefright.c2inputsurface=-1
+
 # Boot animation
 TARGET_BOOTANIMATION_HALF_RES := true
 
@@ -287,6 +292,41 @@ PRODUCT_PACKAGES += \
 # Other extracted firmware and proprietary userspace libraries.
 $(call inherit-product-if-exists, vendor/lge/joan/joan-vendor.mk)
 $(call inherit-product-if-exists, vendor/lge/joan/radio/radio-vendor.mk)
+
+# Standard Qualcomm GNSS 2.1 HAL; no proprietary IZat extension is needed.
+# These Android interfaces must match this platform, rather than the donor.
+$(call inherit-product, vendor/lge/joan/gnss/gnss-vendor.mk)
+PRODUCT_PACKAGES += \
+    android.hardware.gnss@1.0.vendor \
+    android.hardware.gnss@1.1.vendor \
+    android.hardware.gnss@2.0.vendor \
+    android.hardware.gnss@2.1.vendor \
+    android.hardware.gnss.measurement_corrections@1.0.vendor \
+    android.hardware.gnss.measurement_corrections@1.1.vendor \
+    android.hardware.gnss.visibility_control@1.0.vendor \
+    android.hardware.health@1.0.vendor \
+    android.hardware.health@2.0.vendor \
+    android.hardware.health@2.1.vendor \
+    android.hardware.power@1.0.vendor \
+    android.hardware.power@1.1.vendor \
+    android.hardware.power@1.2.vendor
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/gnss/gnss.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/gnss.rc \
+    frameworks/native/data/etc/android.hardware.location.gps.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.location.gps.xml
+
+# Widevine software L3 CDM. Hardware L1/OEMCrypto is not part of this port.
+$(call inherit-product, vendor/lge/joan/widevine/widevine-vendor.mk)
+PRODUCT_PACKAGES += \
+    android.hardware.drm@1.0.vendor \
+    android.hardware.drm@1.1.vendor \
+    android.hardware.drm@1.2.vendor \
+    android.hardware.drm@1.3.vendor \
+    android.hidl.memory@1.0.vendor \
+    libhidlmemory.vendor \
+    libbinder.vendor \
+    libcrypto.vendor
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/widevine/widevine.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/widevine.rc
 
 # NFC (PN548 through /dev/pn54x; no firmware library is shipped, so the HAL
 # never reflashes the controller). Configuration from the LG vendor image.

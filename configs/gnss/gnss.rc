@@ -1,0 +1,8 @@
+on post-fs-data
+    mkdir /data/vendor/location 0770 gps gps
+    restorecon_recursive /data/vendor/location
+
+service gnss_service /vendor/bin/hw/android.hardware.gnss@2.1-service-qti
+    class hal
+    user gps
+    group system gps radio

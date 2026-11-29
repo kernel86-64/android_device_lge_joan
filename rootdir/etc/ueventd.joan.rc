@@ -60,3 +60,9 @@ firmware_directories /vendor/firmware/
 
 /dev/kgsl-3d0 0666 system graphics
 /dev/ion 0666 system graphics
+
+# qseecomd drops to system before opening listener devices. Set permissions
+# when ueventd creates the nodes, before the early TrustZone services start.
+/dev/qseecom 0660 system drmrpc
+# UFS RPMB well-known LUN (0:0:0:49476) on joan.
+/dev/sg1 0660 system system
