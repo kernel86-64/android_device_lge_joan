@@ -8,5 +8,5 @@
   "patch_series": "camera/libcamera-patches/000*.patch",
   "libexif": "0.6.25",
   "exif_tar_sha256": "62f74cf3bf673a6e24d2de68f6741643718541f83aca5947e76e3978c25dce83",
-  "note": "Main IMX351 hardware ISP with full-size CSI input, PIX scaling/crop, direct NV12 output and frame-duration controls. Short native capture tests: 4K30/QHD60/1080p120/720p240; Android recording at these modes is still under validation. QHD60/720p240 use narrower sensor crops; linear gamma and incomplete tuning."
+  "note": "Main IMX351 hardware ISP with full-size CSI input, PIX scaling/crop, direct NV12 output and frame-duration controls. Short native capture tests: 4K30/QHD60/1080p120/720p240; Android recording at these modes is still under validation. QHD60/720p240 use narrower sensor crops; linear gamma and incomplete tuning. Optional wide QHD reads 2328x1312, crops to 2328x1308 and resamples to 2560x1440; it is not native QHD."
 }

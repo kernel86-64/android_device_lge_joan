@@ -68,6 +68,13 @@ endif
 JOAN_CAMERA_QHD60 ?= false
 JOAN_CAMERA_HD240 ?= false
 JOAN_CAMERA_FULL_FOV60 ?= false
+# Wide QHD60 resamples stock 2328x1312; it is not native 2560-pixel detail.
+JOAN_CAMERA_WIDE_QHD ?= false
+ifeq ($(JOAN_CAMERA_WIDE_QHD),true)
+ifeq ($(filter $(JOAN_CAMERA_VIDEO_FPS),60 120 240),)
+$(error JOAN_CAMERA_WIDE_QHD requires JOAN_CAMERA_VIDEO_FPS=60, 120 or 240)
+endif
+endif
 ifeq ($(JOAN_CAMERA_QHD60),true)
 BOARD_KERNEL_CMDLINE += imx351.qhd60=1
 endif

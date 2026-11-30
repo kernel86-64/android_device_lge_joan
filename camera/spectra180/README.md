@@ -166,3 +166,30 @@ real image content is required alongside frame counts/codec syntax checks.
 This native ROI narrows field of view; the planned wide-field alternative
 uses 2328x1312 sensor pixels resampled to 2560x1440, not native QHD detail.
 Color/black-level calibration and AF remain unfinished.
+
+### Wide-field 1440p60 is resampled, not native QHD
+
+The optional wide-field mode reads **2328x1312** from the stock binned
+sensor window, crops four rows to **2328x1308** for aspect ratio, and
+resamples NV12 to **2560x1440**. It preserves the wide 16:9 sensor field
+of view rather than using the narrow native QHD center crop. The file is
+2560x1440, but its source detail is 2328 pixels wide: this is not fully
+native 2K/QHD. Bayer processing remains in Spectra; libyuv performs this
+small YUV upsample on the CPU. The sensor's native 2328x1744 4:3 mode is
+a separate mode and is not relabeled as QHD.
+
+Enable with JOAN_CAMERA_WIDE_QHD=true and JOAN_CAMERA_VIDEO_FPS=60, 120
+or 240 for normal builds, or vendor.joan.camera.wide_qhd=1 before restarting
+the provider during RAM tests. LIBCAMERA_JOAN_WIDE_QHD=1 overrides the
+property for a process. Default is off. With the opt-in enabled, the QHD
+pipeline prefers the binned source, including for lower requested rates.
+Native full-readout QHD30 requires disabling both the wide resample and
+the optional native QHD ROI; frame rate selection alone does not switch
+readout families. QHD output metadata is limited to 60 FPS.
+
+A four-second Camera2 Surface test completed 237 encoded frames with EOS,
+~59.635 FPS capture, no camera/mux errors and full error-free decoding.
+Provider logs confirm 2328x1312 capture and (0,2)/2328x1308 resampling; real
+frames were inspected without the original ROI row artifacts. This is a
+short single-Surface test, not sustained Aperture preview-plus-recording
+validation. Color calibration, low-light exposure and AF remain unfinished.

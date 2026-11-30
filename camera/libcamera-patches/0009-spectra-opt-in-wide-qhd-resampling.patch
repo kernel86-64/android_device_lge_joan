@@ -1,0 +1,90 @@
+diff --git a/src/android/camera_capabilities.cpp b/src/android/camera_capabilities.cpp
+index 114a0be..02ea251 100644
+--- a/src/android/camera_capabilities.cpp
++++ b/src/android/camera_capabilities.cpp
+@@ -696,6 +696,12 @@ int CameraCapabilities::initializeStreamConfigurations()
+ 			}
+ 
+ 			int64_t minFrameDuration = frameDurations->second.min().get<int64_t>() * 1000;
++			/* Joan QHD modes, including the optional wide-field resample,
++			 * are limited to 60 FPS. A 120-FPS binned source must not imply
++			 * a validated 120-FPS QHD output path.
++			 */
++			if (res == Size(2560, 1440))
++				minFrameDuration = std::max<int64_t>(minFrameDuration, 16666667);
+ 			int64_t maxFrameDuration = frameDurations->second.max().get<int64_t>() * 1000;
+ 
+ 			/*
+diff --git a/src/libcamera/software_isp/nv12_processor.cpp b/src/libcamera/software_isp/nv12_processor.cpp
+index 0f87cb9..5c16c13 100644
+--- a/src/libcamera/software_isp/nv12_processor.cpp
++++ b/src/libcamera/software_isp/nv12_processor.cpp
+@@ -6,6 +6,11 @@
+ #include <chrono>
+ #include <errno.h>
+ #include <set>
++#include <string>
++
++#ifdef __ANDROID__
++#include <sys/system_properties.h>
++#endif
+ #include <sys/stat.h>
+ 
+ #include <libyuv.h>
+@@ -22,6 +27,16 @@ Nv12Processor::Nv12Processor(std::unique_ptr<SwStatsCpu> stats, const CameraMana
+ {
+ 	swapRedBlueGains_ = false;
+ 	profile_ = utils::secure_getenv("LIBCAMERA_JOAN_PROFILE") != nullptr;
++	const char *wideQhd = utils::secure_getenv("LIBCAMERA_JOAN_WIDE_QHD");
++	if (wideQhd)
++		wideQhd_ = std::string(wideQhd) == "1";
++#ifdef __ANDROID__
++	else {
++		char value[PROP_VALUE_MAX] = {};
++		__system_property_get("vendor.joan.camera.wide_qhd", value);
++		wideQhd_ = std::string(value) == "1";
++	}
++#endif
+ }
+ 
+ std::vector<PixelFormat> Nv12Processor::formats(PixelFormat input)
+@@ -34,7 +49,16 @@ std::vector<PixelFormat> Nv12Processor::formats(PixelFormat input)
+ 
+ SizeRange Nv12Processor::sizes(PixelFormat input, const Size &size)
+ {
+-	return input == formats::NV12 ? SizeRange(Size(16, 4), size, 2, 2) : SizeRange();
++	if (input != formats::NV12)
++		return {};
++
++	/* Explicit wide-field QHD mode: retain the stock binned sensor FOV.
++	 * This resamples 2328x1312 NV12 to 2560x1440; it is not native QHD.
++	 * Limit the exception to this exact input to avoid generic upscaling.
++	 */
++	Size maximum = wideQhd_ && size == Size(2328, 1312)
++		? Size(2560, 1440) : size;
++	return SizeRange(Size(16, 4), maximum, 2, 2);
+ }
+ 
+ std::tuple<unsigned int, unsigned int>
+@@ -80,6 +104,9 @@ int Nv12Processor::configure(const StreamConfiguration &input,
+ 				       (input.size.height - crop.height) / 2 & ~1,
+ 				       crop.width, crop.height);
+ 		state.scaled.resize(config.size.width * config.size.height * 3 / 2);
++		if (wideQhd_ && input.size == Size(2328, 1312) && config.size == Size(2560, 1440))
++			LOG(Debayer, Info) << "Wide QHD: sensor 2328x1312, crop "
++				<< state.crop << ", resampled to 2560x1440 (not native QHD)";
+ 		outputs_.push_back(std::move(state));
+ 	}
+ 	int ret = stats_->configure(input);
+diff --git a/src/libcamera/software_isp/nv12_processor.h b/src/libcamera/software_isp/nv12_processor.h
+index 9b6f86e..d857cbd 100644
+--- a/src/libcamera/software_isp/nv12_processor.h
++++ b/src/libcamera/software_isp/nv12_processor.h
+@@ -60,6 +60,7 @@ private:
+ 	std::map<MappingKey, Mapping> inputMaps_, outputMaps_;
+ 	std::unique_ptr<SwStatsCpu> stats_;
+ 	bool profile_ = false;
++	bool wideQhd_ = false;
+ 	uint64_t profileFrames_ = 0;
+ 	std::array<uint64_t, 8> profileNsec_{};
+ };

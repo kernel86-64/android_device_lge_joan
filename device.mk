@@ -376,6 +376,10 @@ PRODUCT_VENDOR_PROPERTIES += \
     ro.hardware.camera=joan \
     vendor.joan.camera.hw_isp=1
 
+ifeq ($(JOAN_CAMERA_WIDE_QHD),true)
+PRODUCT_VENDOR_PROPERTIES += vendor.joan.camera.wide_qhd=1
+endif
+
 # Power HAL: mainline DRM has no display idle_state node, so every touch
 # held the INTERACTION boost (big >= 1344 MHz) for 1.4-5.65 s. Keep the
 # boost short instead; touches during a scroll renew it.
