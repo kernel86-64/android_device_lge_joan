@@ -1,0 +1,24 @@
+diff --git a/src/android/camera_capabilities.cpp b/src/android/camera_capabilities.cpp
+index 02ea251..4feb02a 100644
+--- a/src/android/camera_capabilities.cpp
++++ b/src/android/camera_capabilities.cpp
+@@ -16,6 +16,7 @@
+ #include <stdint.h>
+ #include <string>
+ #include <type_traits>
++#include <sys/system_properties.h>
+ 
+ #include <hardware/camera3.h>
+ 
+@@ -711,6 +712,11 @@ int CameraCapabilities::initializeStreamConfigurations()
+ 			 * This does not implement constrained high-speed sessions.
+ 			 */
+ 			const char *fpsSetting = utils::secure_getenv("LIBCAMERA_ANDROID_MAX_FPS");
++			char fpsProperty[PROP_VALUE_MAX] = {};
++			if (!fpsSetting) {
++				__system_property_get("vendor.joan.camera.max_fps", fpsProperty);
++				fpsSetting = fpsProperty;
++			}
+ 			unsigned int fpsCap = 30;
+ 			for (unsigned int candidate : { 60u, 120u, 240u }) {
+ 				if (fpsSetting && std::string(fpsSetting) == std::to_string(candidate))

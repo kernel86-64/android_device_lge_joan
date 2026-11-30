@@ -193,3 +193,8 @@ Provider logs confirm 2328x1312 capture and (0,2)/2328x1308 resampling; real
 frames were inspected without the original ROI row artifacts. This is a
 short single-Surface test, not sustained Aperture preview-plus-recording
 validation. Color calibration, low-light exposure and AF remain unfinished.
+
+The FPS cap can also come from vendor.joan.camera.max_fps (default 30).
+JOAN_CAMERA_VIDEO_FPS in an explicit development build now sets that
+property. An explicit LIBCAMERA_ANDROID_MAX_FPS still takes precedence;
+the manual launcher leaves it unset when the operator did not supply it.

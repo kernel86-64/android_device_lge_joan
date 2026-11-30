@@ -18,7 +18,8 @@ Do not apply this series to AOSP's different `external/libcamera`.
   including the corresponding IPA IPC schema change.
 - `0002`: validate additional Android video resolutions and actual 24/30/60
   FPS ranges. Default FPS cap remains 30; `LIBCAMERA_ANDROID_MAX_FPS=60` (also accepts 120 or 240) is
-  an environment opt-in at HAL startup, not a `setprop` setting. It does not
+  an environment override at HAL startup. Patch 0011 also supports
+  `vendor.joan.camera.max_fps` for the normal init provider. It does not
   make unsupported sensor or encoder modes work.
 - `0003`: select the IMX351 PIX route with `vendor.joan.camera.hw_isp=1`
   (or `LIBCAMERA_JOAN_ISP=1`); process hardware NV12 without CPU demosaic,
@@ -218,3 +219,13 @@ and full decoding; 720p capture remained ~196 FPS, not stable 240 FPS.
 This validates shutter range and frame timing; scene movement/occlusion
 prevented a controlled visual brightness comparison. It does not complete
 gamma, black-level/CCM calibration or guarantee correct color.
+
+0011 reads vendor.joan.camera.max_fps when LIBCAMERA_ANDROID_MAX_FPS is
+unset. Default stays 30; accepted development caps are 60/120/240. The
+explicit JOAN_CAMERA_VIDEO_FPS build opt-in sets this property, so the normal
+init provider does not require the manual launcher's environment for HFR
+metadata. The diagnostic launcher preserves an unset environment override.
+On-device verification used property 240 with only LIBCAMERA_JOAN_PROFILE
+in the provider environment; camera metadata exposed fixed 60/120/240
+ranges subject to actual per-resolution frame durations. This does not
+add constrained high-speed sessions or guarantee sustained requested rates.

@@ -379,6 +379,10 @@ PRODUCT_VENDOR_PROPERTIES += \
 ifeq ($(JOAN_CAMERA_WIDE_QHD),true)
 PRODUCT_VENDOR_PROPERTIES += vendor.joan.camera.wide_qhd=1
 endif
+# The explicit sensor timing opt-in also sets the normal provider's FPS cap.
+ifneq ($(filter $(JOAN_CAMERA_VIDEO_FPS),60 120 240),)
+PRODUCT_VENDOR_PROPERTIES += vendor.joan.camera.max_fps=$(JOAN_CAMERA_VIDEO_FPS)
+endif
 
 # Power HAL: mainline DRM has no display idle_state node, so every touch
 # held the INTERACTION boost (big >= 1344 MHz) for 1.4-5.65 s. Keep the
