@@ -1,0 +1,69 @@
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index 351b788..83d699c 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -373,6 +373,9 @@ public:
+ 	std::unique_ptr<Converter> converter_;
+ 	std::unique_ptr<SoftwareIsp> swIsp_;
+ 	bool hardwareIsp_ = false;
++	std::optional<int32_t> directVblank_;
++	int32_t exposureMargin_ = 0;
++	uint32_t activeSensorHeight_ = 0;
+ 	SimpleFrames frameInfo_;
+ 
+ private:
+@@ -1130,6 +1133,24 @@ void SimpleCameraData::setSensorControls(const ControlList &sensorControls)
+ 	 */
+ 	if (!frameStartEmitter_) {
+ 		ControlList ctrls(sensorControls);
++		if (hardwareIsp_ && ctrls.contains(V4L2_CID_VBLANK)) {
++			int32_t vblank = ctrls.get(V4L2_CID_VBLANK).get<int32_t>();
++			/* Expand the kernel's exposure range before sending a longer
++			 * exposure. ControlList iteration order is not an ordering API.
++			 */
++			if (!directVblank_ || *directVblank_ != vblank) {
++				ControlList blank(sensor_->controls());
++				blank.set(V4L2_CID_VBLANK, vblank);
++				if (sensor_->setControls(&blank))
++					return;
++				directVblank_ = vblank;
++			}
++			if (ctrls.contains(V4L2_CID_EXPOSURE)) {
++				int32_t exposure = ctrls.get(V4L2_CID_EXPOSURE).get<int32_t>();
++				int32_t maximum = activeSensorHeight_ + vblank - exposureMargin_;
++				ctrls.set(V4L2_CID_EXPOSURE, std::min(exposure, maximum));
++			}
++		}
+ 		sensor_->setControls(&ctrls);
+ 	}
+ }
+@@ -1738,6 +1759,29 @@ int SimplePipelineHandler::configure(Camera *camera, CameraConfiguration *c)
+ 		if (ret)
+ 			return ret;
+ 		configInfo.sensorControls = data->sensor_->controls();
++		data->directVblank_.reset();
++		data->activeSensorHeight_ = configInfo.sensorInfo.outputSize.height;
++		if (data->hardwareIsp_ &&
++		    configInfo.sensorControls.count(V4L2_CID_EXPOSURE) &&
++		    configInfo.sensorControls.count(V4L2_CID_VBLANK)) {
++			auto exposure = configInfo.sensorControls.find(V4L2_CID_EXPOSURE);
++			const ControlInfo &limits = exposure->second;
++			int32_t margin = configInfo.sensorInfo.minFrameLength - limits.max().get<int32_t>();
++			/* IMX351 updates its exposure maximum when VBLANK changes.
++			 * Give AGC the absolute range; each application is clamped to
++			 * that frame's VTS minus the measured sensor margin above.
++			 */
++			if (margin >= 0 && margin < static_cast<int32_t>(configInfo.sensorInfo.minFrameLength)) {
++				data->exposureMargin_ = margin;
++				ControlInfoMap::Map controls(configInfo.sensorControls.begin(),
++						     configInfo.sensorControls.end());
++				controls[exposure->first] = ControlInfo(limits.min(),
++					ControlValue(static_cast<int32_t>(configInfo.sensorInfo.maxFrameLength - margin)),
++					limits.def());
++				configInfo.sensorControls = ControlInfoMap(std::move(controls),
++					configInfo.sensorControls.idmap());
++			}
++		}
+ 		return data->swIsp_->configure(inputCfg, outputCfgs, configInfo, &data->controlInfo_);
+ 	}
+ }

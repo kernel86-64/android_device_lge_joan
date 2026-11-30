@@ -203,3 +203,18 @@ Provider logs confirm 2328x1312 capture and (0,2)/2328x1308 resampling; real
 frames were inspected without the original ROI row artifacts. This is a
 short single-Surface test, not sustained Aperture preview-plus-recording
 validation. Color calibration, low-light exposure and AF remain unfinished.
+
+0010 gives IMX351 AGC the absolute exposure range permitted by VBLANK,
+instead of retaining the default fast mode's shutter ceiling after requesting
+a slower frame rate. The direct-control path applies VBLANK changes first
+and clamps exposure to that frame's VTS minus the sensor margin. This is
+limited to the hardware ISP path; the other sensors keep their existing limits.
+
+On wide QHD60, sensor exposure reached 2762 lines instead of the previous
+1364, with VBLANK 1470 (2782 total rows, 20-row margin). A six-second Surface
+recording completed 357 encoded frames/EOS at ~59.018 FPS capture and fully
+decoded. Additional 1080p30 and 720p240 requests completed with monotonic PTS
+and full decoding; 720p capture remained ~196 FPS, not stable 240 FPS.
+This validates shutter range and frame timing; scene movement/occlusion
+prevented a controlled visual brightness comparison. It does not complete
+gamma, black-level/CCM calibration or guarantee correct color.
