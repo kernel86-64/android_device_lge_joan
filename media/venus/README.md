@@ -106,3 +106,9 @@ UHD (3840x2160) and QHD (2560x1440), alongside FHD/HD/SD. This validates
 profile visibility; multi-stream recording through the app still needs its
 own throughput validation. The FPS-pruning resource overlay is source-only
 until the next normal image build; use UHD30 and QHD60 in the RAM test.
+
+The optional Venus package now carries the tested encoder settings:
+fixed_framerate=1 and mmap_output=1, alongside system DMA heaps and AIDL
+transport. This preserves the RAM tests' clock policy and coherent MMAP
+bitstream path. Source patches must be applied before building; the normal
+vendor service package still needs validation and remains opt-in.

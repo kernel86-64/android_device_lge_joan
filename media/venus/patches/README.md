@@ -19,7 +19,9 @@ output. Without it, fast clips can contain corrupt H.264 despite no codec error.
 V4L2 MMAP capture buffers plus small CPU-owned C2 packets avoid whole-buffer
 cache maintenance and repeated multi-megabyte allocations.
 
-Both options were enabled only in the RAM diagnostic service during tests.
+The optional Venus product now sets both options to the values used in
+the RAM diagnostic service. Without the opt-in package the defaults remain
+false; keep the production service validation caveat below.
 Keep JOAN_ENABLE_VENUS_CODEC2 opt-in pending production service validation.
 The composite debug service is not shipped. Strict full-file decoding is
 required in addition to frame counts; see ../README.md for measured results.
