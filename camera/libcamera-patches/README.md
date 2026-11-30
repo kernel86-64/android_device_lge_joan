@@ -142,3 +142,12 @@ with EOS and a strictly decoded MP4 (~179 FPS capture). Average output map
 was ~311 us, output sync start ~6 us, and combined output processing ~2122 us.
 Mapping/copying remains significant; the benchmark does not establish 240 FPS.
 Profiling is disabled unless LIBCAMERA_JOAN_PROFILE is set in the HAL environment.
+
+0006 keys cached mappings by every plane's DMA-buf device/inode and
+offset/length instead of temporary FrameBuffer wrapper addresses. SharedFDs
+retain underlying buffers; separate input/output caches are bounded to 32
+entries and cleared on stop/configure. A six-second 720p Surface test reduced
+mean output mapping from ~311 to ~23 us, and combined output processing
+from ~2122 to ~1067 us. Overall capture remained ~175 FPS versus ~179 in
+the preceding run; no recording FPS improvement is claimed. The MP4 decoded
+without H.264 errors and packet PTS were strictly increasing.

@@ -1,0 +1,134 @@
+diff --git a/src/libcamera/software_isp/nv12_processor.cpp b/src/libcamera/software_isp/nv12_processor.cpp
+index d6b743b..0f87cb9 100644
+--- a/src/libcamera/software_isp/nv12_processor.cpp
++++ b/src/libcamera/software_isp/nv12_processor.cpp
+@@ -96,34 +96,47 @@ unsigned int Nv12Processor::frameSize(unsigned int output)
+ 	return output < outputs_.size() ? outputs_[output].config.frameSize : 0;
+ }
+ 
+-MappedFrameBuffer *Nv12Processor::map(FrameBuffer *buffer, bool write)
++Nv12Processor::Mapping *Nv12Processor::map(FrameBuffer *buffer, bool write)
+ {
+ 	if (!buffer || buffer->planes().empty())
+ 		return nullptr;
+-	struct stat status;
+-	if (fstat(buffer->planes()[0].fd.get(), &status))
+-		return nullptr;
++
++	/* Android creates temporary FrameBuffer wrappers around a reusable
++	 * Surface pool. Key every plane by DMA-buf identity and layout, never
++	 * by wrapper address or numeric FD. Retained SharedFDs prevent inode
++	 * reuse while a cached mapping exists.
++	 */
++	MappingKey key;
++	std::vector<SharedFD> syncFds;
++	std::set<std::pair<dev_t, ino_t>> seen;
++	for (const auto &plane : buffer->planes()) {
++		struct stat status;
++		if (fstat(plane.fd.get(), &status))
++			return nullptr;
++		key.emplace_back(status.st_dev, status.st_ino, plane.offset, plane.length);
++		if (seen.emplace(status.st_dev, status.st_ino).second)
++			syncFds.push_back(plane.fd);
++	}
++
+ 	auto &cache = write ? outputMaps_ : inputMaps_;
+-	auto it = cache.find(buffer);
+-	if (it != cache.end() && it->second.dev == status.st_dev && it->second.ino == status.st_ino)
+-		return it->second.map.get();
++	auto it = cache.find(key);
++	if (it != cache.end())
++		return &it->second;
++
+ 	auto mapped = std::make_unique<MappedFrameBuffer>(buffer,
+ 		write ? MappedFrameBuffer::MapFlag::Write : MappedFrameBuffer::MapFlag::Read);
+ 	if (!mapped->isValid())
+ 		return nullptr;
+-	MappedFrameBuffer *result = mapped.get();
+-	Mapping mapping{ status.st_dev, status.st_ino, std::move(mapped), {} };
+-	std::set<std::pair<dev_t, ino_t>> seen;
+-	for (const auto &plane : buffer->planes()) {
+-		struct stat planeStatus;
+-		if (fstat(plane.fd.get(), &planeStatus))
+-			return nullptr;
+-		/* Logical Y/UV planes can use duplicated descriptors of one DMA-buf. */
+-		if (seen.emplace(planeStatus.st_dev, planeStatus.st_ino).second)
+-			mapping.syncFds.push_back(plane.fd);
+-	}
+-	cache.insert_or_assign(buffer, std::move(mapping));
+-	return result;
++
++	/* Bound retained DMA-bufs if a client continually supplies new handles.
++	 * stop()/configure() also releases the complete cache.
++	 */
++	constexpr size_t kMaxCachedMappings = 32;
++	if (cache.size() >= kMaxCachedMappings)
++		cache.erase(cache.begin());
++	auto inserted = cache.emplace(std::move(key),
++		Mapping{ std::move(mapped), std::move(syncFds) });
++	return &inserted.first->second;
+ }
+ 
+ void Nv12Processor::process(uint32_t frame, FrameBuffer *input,
+@@ -139,11 +152,12 @@ void Nv12Processor::process(uint32_t frame, FrameBuffer *input,
+ 		mark = now;
+ 	};
+ 	std::vector<DmaSyncer> syncers;
+-	auto *in = map(input, false);
++	auto *inputMapping = map(input, false);
++	auto *in = inputMapping ? inputMapping->map.get() : nullptr;
+ 	if (profile_)
+ 		profileNsec_[7] += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - mark).count();
+ 	if (in)
+-		for (const SharedFD &fd : inputMaps_.at(input).syncFds)
++		for (const SharedFD &fd : inputMapping->syncFds)
+ 			syncers.emplace_back(fd, DmaSyncer::SyncType::Read);
+ 	checkpoint(0);
+ 	size_t ySize = input_.stride * input_.size.height;
+@@ -162,12 +176,13 @@ void Nv12Processor::process(uint32_t frame, FrameBuffer *input,
+ 		metadata.sequence = input->metadata().sequence;
+ 		metadata.timestamp = input->metadata().timestamp;
+ 		auto mapStart = profile_ ? Clock::now() : Clock::time_point{};
+-		auto *dst = map(output, true);
++		auto *outputMapping = map(output, true);
++		auto *dst = outputMapping ? outputMapping->map.get() : nullptr;
+ 		auto syncStart = profile_ ? Clock::now() : Clock::time_point{};
+ 		if (profile_)
+ 			profileNsec_[5] += std::chrono::duration_cast<std::chrono::nanoseconds>(syncStart - mapStart).count();
+ 		if (dst)
+-			for (const SharedFD &fd : outputMaps_.at(output).syncFds)
++			for (const SharedFD &fd : outputMapping->syncFds)
+ 				syncers.emplace_back(fd, DmaSyncer::SyncType::Write);
+ 		if (profile_)
+ 			profileNsec_[6] += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - syncStart).count();
+diff --git a/src/libcamera/software_isp/nv12_processor.h b/src/libcamera/software_isp/nv12_processor.h
+index 6bf0377..9b6f86e 100644
+--- a/src/libcamera/software_isp/nv12_processor.h
++++ b/src/libcamera/software_isp/nv12_processor.h
+@@ -5,6 +5,7 @@
+ #include <map>
+ #include <memory>
+ #include <sys/types.h>
++#include <tuple>
+ #include <vector>
+ 
+ #include "debayer.h"
+@@ -49,15 +50,14 @@ private:
+ 		std::vector<uint8_t> scaled;
+ 	};
+ 	struct Mapping {
+-		dev_t dev;
+-		ino_t ino;
+ 		std::unique_ptr<MappedFrameBuffer> map;
+ 		std::vector<SharedFD> syncFds;
+ 	};
+-	MappedFrameBuffer *map(FrameBuffer *buffer, bool write);
++	using MappingKey = std::vector<std::tuple<dev_t, ino_t, unsigned int, unsigned int>>;
++	Mapping *map(FrameBuffer *buffer, bool write);
+ 	StreamConfiguration input_;
+ 	std::vector<Output> outputs_;
+-	std::map<const FrameBuffer *, Mapping> inputMaps_, outputMaps_;
++	std::map<MappingKey, Mapping> inputMaps_, outputMaps_;
+ 	std::unique_ptr<SwStatsCpu> stats_;
+ 	bool profile_ = false;
+ 	uint64_t profileFrames_ = 0;
