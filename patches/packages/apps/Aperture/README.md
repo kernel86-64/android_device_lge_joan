@@ -1,0 +1,25 @@
+# Aperture changes for joan
+
+Base: LineageOS/android_packages_apps_Aperture commit
+`479b2f3edff71b4a279fcfd9d5319b772276ce87`, pinned in both joan manifests.
+The normal `device/lge/joan/apply-patches.sh` applies this directory after
+syncing the Android tree. A separate Aperture fork or prebuilt APK repository
+is not required. The camera frame-rate resource overlay is also tracked in
+`overlay-lineage/packages/apps/Aperture/app/src/main/res/values/config.xml`.
+
+- `0001`: allow automatic frame rate on cameras that have no fixed FPS range.
+- `0002`: pass the selected video FPS range to CameraController's recorder
+  target as well as Camera2 AE. Restore the unspecified [0,0] recorder range
+  for auto; avoid setting an unchanged range, since the setter rebuilds
+  VideoCapture. The API exists in the bundled CameraX 1.7.0-rc01 AAR.
+
+The native wide-field QHD mode contains 2328-pixel source detail resampled
+to 2560x1440. This app patch does not change that image processing, guarantee
+60 FPS with preview enabled, or add constrained high-speed recording sessions.
+See the main README for measured recording results and validation status.
+
+For an existing build output, retain its SISO engine, build environment and
+dependency tracking. Build just Aperture and its auto-generated vendor RRO;
+do not switch the output to standalone Ninja or assemble partition images
+from these APKs. Installable APKs are generated build artifacts, not sources
+that need publishing in another repository.

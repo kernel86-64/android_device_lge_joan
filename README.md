@@ -132,18 +132,20 @@ m bacon
 `reproducible-manifest.xml` freezes all 1,245 projects to the exact commits
 in this source snapshot, including the complete kernel, vendor blobs and
 external modules. Apply the tracked platform patches after syncing. The device
-project is pinned to `d8b521d73ca67c439ed2133fcea0d633a378a9d9`; the later
+project is pinned to `4de19376888195889deb86d163c4bc64d561995f`; the later
 manifest/documentation commit does not change build inputs.
 The published VINTF layout passed checkvintf and was tested on H930DS. The
 sensor lifetime fix is in this revision and the current phone is running a
 later local build; repeated restart testing is still pending. A separate build
 from an empty checkout has not been run.
 
-The live test build and this frozen published snapshot are not identical:
-physical QHD/FHD mode support and the TZ node-readiness/permissions fix remain
-local changes outside the pinned code commits. Documentation commits do not
-publish those source changes. Do not assume that syncing this manifest alone
-reproduces those two later improvements.
+The device pin includes the published camera patch series, matching native
+camera prebuilts, media profiles, frame-rate menu overlay and Aperture
+recorder-target fix. Aperture itself stays at its pinned LineageOS base;
+`apply-patches.sh` applies our two tracked Aperture patches. No additional
+Aperture fork or APK repository is required. Experimental camera modes still
+require the documented opt-in flags. Live RAM-only module/provider tests are
+separate from validation of a complete rebuilt image.
 
 `local_manifest.xml` remains available for development with the upstream
 LineageOS manifest. It pins the device dependencies and patched projects,
