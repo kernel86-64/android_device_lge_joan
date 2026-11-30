@@ -386,3 +386,20 @@ implemented. No constrained high-speed sessions/batching are advertised.
 Spontaneous resets remain unresolved; the latest resets have no captured
 panic/pstore identifying their cause. The production vendor Codec2 service
 still needs validation; the debug composite service is not shipped.
+
+### Framework restart observed on 2026-11-30
+
+At 23:02:34 Minsk time, system_server aborted with Scudo
+`invalid chunk state when deallocating`. The stack runs through
+TaskSnapshot.writeToParcel/removeReference, HardwareBuffer.close, GraphicBuffer
+destruction, mapper@2.1 freeBuffer and the legacy gralloc.msm8998.so
+BufferManager::FreeBuffer/ReleaseBuffer. Android restarted while the kernel
+boot ID remained unchanged. This is separate from a full spontaneous kernel
+reset; the source of the invalid heap state is not established or fixed.
+
+A later manual camera-provider exit was identified as SIGPIPE from an early
+closed diagnostic dump FD, causing CameraX to see zero cameras and Aperture
+to crash. The debug launcher now ignores SIGPIPE; normal inspection saves
+the full dump before truncating it on the host. A controlled Zygote restart
+subsequently reloaded the new Venus media profiles, and CameraX now lists
+UHD/QHD/FHD/HD/SD. No reboot of the kernel or userdata change was required.

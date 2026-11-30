@@ -100,3 +100,9 @@ For the RAM test, Android's preloaded CamcorderProfile cached the old profiles
 in Zygote. A controlled framework-only restart reloads the XML while retaining
 test modules/RAM mounts; ordinary full kernel reboot would discard the RAM
 files. Never restart servicemanager/vold to refresh this configuration.
+
+After the controlled framework restart, actual Aperture/CameraX logs listed
+UHD (3840x2160) and QHD (2560x1440), alongside FHD/HD/SD. This validates
+profile visibility; multi-stream recording through the app still needs its
+own throughput validation. The FPS-pruning resource overlay is source-only
+until the next normal image build; use UHD30 and QHD60 in the RAM test.
