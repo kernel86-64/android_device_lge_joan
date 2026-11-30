@@ -151,3 +151,13 @@ mean output mapping from ~311 to ~23 us, and combined output processing
 from ~2122 to ~1067 us. Overall capture remained ~175 FPS versus ~179 in
 the preceding run; no recording FPS improvement is claimed. The MP4 decoded
 without H.264 errors and packet PTS were strictly increasing.
+
+0007 translates Android AE_TARGET_FPS_RANGE into libcamera
+FrameDurationLimits (microseconds, reversed FPS endpoints). Previously the
+HAL only echoed the requested rate in result metadata, leaving sensor
+timing at its default. Invalid ranges are rejected; unsupported controls
+are skipped. Native Camera2 Surface recordings at 1080p24/30/60 and 4K30
+passed full decoding and monotonic packet PTS checks. Median packet rates
+in the middle half were 24.00, 30.00, 60.00 and 29.99 FPS respectively;
+whole-clip averages include startup/drain. Results are saved under
+../spectra180/fps-control-results-20261130.json.

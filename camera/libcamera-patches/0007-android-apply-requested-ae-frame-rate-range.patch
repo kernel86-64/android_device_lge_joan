@@ -1,0 +1,30 @@
+diff --git a/src/android/camera_device.cpp b/src/android/camera_device.cpp
+index 920c618..79f3b95 100644
+--- a/src/android/camera_device.cpp
++++ b/src/android/camera_device.cpp
+@@ -1056,6 +1056,25 @@ int CameraDevice::processControls(Camera3RequestDescriptor *descriptor)
+ 	/* Translate the Android request settings to libcamera controls. */
+ 	ControlList &controls = descriptor->request_->controls();
+ 	camera_metadata_ro_entry_t entry;
++	if (settings.getEntry(ANDROID_CONTROL_AE_TARGET_FPS_RANGE, &entry) &&
++	    camera_->controls().count(&controls::FrameDurationLimits)) {
++		if (entry.count != 2 || entry.data.i32[0] <= 0 ||
++		    entry.data.i32[1] < entry.data.i32[0] ||
++		    entry.data.i32[1] > 1000000)
++			return -EINVAL;
++
++		/* Android specifies min/max FPS, libcamera min/max microseconds.
++		 * Reverse the endpoints, rounding up so the duration cannot request
++		 * a rate above the advertised maximum. The active sensor/IPA clamps
++		 * these limits to its actual timing constraints.
++		 */
++		std::array<int64_t, 2> durations = {
++			(1000000LL + entry.data.i32[1] - 1) / entry.data.i32[1],
++			(1000000LL + entry.data.i32[0] - 1) / entry.data.i32[0],
++		};
++		controls.set(controls::FrameDurationLimits, durations);
++	}
++
+ 	if (settings.getEntry(ANDROID_SCALER_CROP_REGION, &entry)) {
+ 		const int32_t *data = entry.data.i32;
+ 		Rectangle cropRegion{ data[0], data[1],
