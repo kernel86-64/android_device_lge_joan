@@ -68,8 +68,10 @@ intermittent reboots. Other V30 variants have not been hardware-validated.
   still need a normal build/cold-boot test and an outdoor satellite fix.
   **IMS/VoLTE** is not validated.
   **USB-C role/alt-mode switching** is not ported.
-- **Camera quality:** software ISP limitations and oscillating exposure remain;
-  the 16 MP main rear camera is not reliably selectable in the camera app.
+- **Camera quality:** main IMX351 now uses hardware Spectra180 with full-size
+  input and validated short 4K/high-FPS capture tests; stock tuning and
+  end-to-end recording throughput are unfinished. Wide/front
+  retain SoftISP. See the camera section below for current validation.
   Camera and screen recording now work in the running session with
   `debug.stagefright.c2inputsurface=-1`, also added to local `device.mk`.
   This uses the framework AIDL GraphicBufferSource instead of an absent OMX
@@ -313,3 +315,70 @@ and `ro.crypto.state=encrypted` alone do not prove that credential unlock works.
 - The LineageOS joan / joan-common maintainers, for the overlays and
   configuration reused here.
 - The Linux, Mesa, libcamera and AOSP projects.
+
+### Camera video modes and Spectra180
+
+Updated 2026-11-30: IMX351 uses Spectra180 / VFE48 PIX for hardware
+RAW10-to-NV12, including full 4656x3492 sensor input and hardware scale/crop.
+Wide/front retain RDI/SoftISP. The matching six-file native libcamera bundle,
+source patch series and rebuild recipe are under
+[camera/libcamera-patches](camera/libcamera-patches/README.md).
+
+Short native NV12 capture tests completed 60 frames without errors at
+3840x2160 ~30.18 FPS, 2560x1440 ~60.01 FPS, 1920x1080 ~120.63 FPS and
+1280x720 ~240.11 FPS. Requested 1080p24/30/60 timing was also checked.
+QHD60 and 720p240 use narrower sensor crops. These are capture results,
+not a claim of sustained Android app recording at those rates.
+
+The optional [Venus Codec2 integration](media/venus/README.md) encoded
+60 synthetic frames and EOS through Android MediaCodec for all four sizes.
+A real-camera byte-buffer harness produced fully decoded AVC MP4s at
+4K (~20.6 FPS average), QHD (~39.4 FPS), 1080p (~76.2 FPS), and 720p
+(~102.7 FPS). Capture-to-codec copies and frame drops still limit throughput.
+The IPA crash with skipped frames was fixed by snapshotting controls at
+capture and reading back actual sensor controls without frame-start events.
+The production vendor service still needs validation;
+`JOAN_ENABLE_VENUS_CODEC2` remains disabled by default.
+
+Experimental full-field 2328x1744/60 sensor timing was added separately.
+Exact 2328x1744 capture is verified; the dated recording follow-up below
+separates sensor timing from delivered frame rates.
+
+Normal images select color PIX (`JOAN_SPECTRA180_TEST=off` restores RDI).
+High-FPS sensor/crop modes remain explicit development opt-ins. Gamma is
+linear; black-level/CCM/lens-shading, AF/image-quality tuning, high-speed
+Android sessions and sustained recording performance are unfinished.
+Testing used replacement modules and RAM-only overlays on installed #43;
+no userdata or FBE credentials were changed.
+
+Deferred until camera bring-up is complete: investigate the reported DDR
+ceiling of 1555 MHz versus the intended 1804 MHz, including why the previous
+port could not enable the higher rate. Those figures are user-reported and
+have not been revalidated here; no DDR changes are part of camera testing.
+
+## Recording follow-up, 2026-11-30
+
+Exact 2328x1744 full-field NV12 capture now passes on device, with about
+51-53 delivered FPS in the native 60-frame test. The requested sensor timing
+is 60 FPS; this is not a measured sustained 60-FPS recording result.
+
+Camera2 Surface input to Venus works in a RAM-only diagnostic service.
+QHD60 produced a fully decoded MP4 at about 59.2 FPS. A short 720p240 run
+reached about 220.8 FPS with a fully decoded MP4; subsequent runs were
+slower (about 154-202 FPS). Stable 240-FPS recording is not established.
+An earlier 1080p120 attempt ended in a spontaneous reboot before the file
+was safely saved. Newer MMAP-path 4K30 and 4:3 recordings still need testing.
+
+Codec2 patches keep the client frame rate fixed when explicitly requested,
+synchronize DMA bitstream reads and optionally use a permanent V4L2 MMAP
+output ring with small CPU-owned compressed packets. Earlier fast clips
+with incoherent DMA output were corrupt and are not validation evidence.
+The MSM8998 kernel votes the existing 533-MHz OPP for high encoding loads.
+An opt-in LIBCAMERA_JOAN_PROFILE=1 aggregate profile attributes about 4 ms
+per 720p frame to NV12 mapping, synchronization, copying and statistics.
+Direct ISP capture into Surface buffers is the next experiment, not yet
+implemented. No constrained high-speed sessions/batching are advertised.
+
+Spontaneous resets remain unresolved; the latest resets have no captured
+panic/pstore identifying their cause. The production vendor Codec2 service
+still needs validation; the debug composite service is not shipped.
