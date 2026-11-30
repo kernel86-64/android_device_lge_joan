@@ -1,0 +1,27 @@
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+index d0ced03..6f21a26 100644
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -56,6 +56,7 @@ import androidx.camera.viewfinder.core.ZoomGestureDetector
+ import androidx.cardview.widget.CardView
+ import androidx.constraintlayout.widget.ConstraintLayout
+ import androidx.core.content.ContextCompat
++import androidx.core.util.toRange
+ import androidx.core.view.ViewCompat
+ import androidx.core.view.WindowCompat
+ import androidx.core.view.WindowInsetsCompat
+@@ -1580,6 +1581,14 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                 viewModel.cameraController.videoCaptureQualitySelector =
+                     QualitySelector.from(cameraConfiguration.videoQuality)
+ 
++                // Keep CameraX's recorder/encoder rate aligned with Camera2 AE.
++                // CameraX uses [0, 0] for an unspecified (auto) target rate.
++                val targetFrameRate =
++                    (cameraConfiguration.videoFrameRate?.range ?: (0..0)).toRange()
++                if (viewModel.cameraController.videoCaptureTargetFrameRate != targetFrameRate) {
++                    viewModel.cameraController.videoCaptureTargetFrameRate = targetFrameRate
++                }
++
+                 // Set the dynamic range
+                 viewModel.cameraController.videoCaptureDynamicRange =
+                     cameraConfiguration.videoDynamicRange.dynamicRange

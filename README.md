@@ -430,3 +430,24 @@ Provider logs confirm 2328x1312 capture and (0,2)/2328x1308 resampling; real
 frames were inspected without the original ROI row artifacts. This is a
 short single-Surface test, not sustained Aperture preview-plus-recording
 validation. Color calibration, low-light exposure and AF remain unfinished.
+
+
+### Aperture recorder frame-rate follow-up (2026-11-30)
+
+The wide-field QHD mode above is **2328-pixel source detail resampled to
+2560x1440**, not native QHD. A separate Aperture preview-plus-recording
+trial selected 1440p60 but configured the H.264 encoder for **30 FPS and
+12 Mbit/s**. Its 171-frame clip averaged about 15.84 FPS over packet
+timestamps and decoded without errors. This does not meet the 60 FPS
+single-Surface benchmark; sustained 1440p60 in Aperture remains unfinished.
+
+The tracked Aperture patch now passes the selected frame-rate range to
+CameraController.videoCaptureTargetFrameRate as well as Camera2 AE. Auto
+resets the recorder target to CameraX's unspecified [0,0] range. The setter
+is skipped when unchanged to avoid recreating VideoCapture unnecessarily.
+The API was checked in the bundled CameraX 1.7.0-rc01 AAR, and the patch
+series reproduces the local source from its pinned base. Compilation and
+on-device testing of this app change are pending: only a Ninja dry run
+was performed, which proposed 9342 dependency steps for the APK. No actual
+Aperture build was started. The updated QHD/UHD frame-rate menu resource
+overlay also still needs rebuilding and installation on the test phone.
