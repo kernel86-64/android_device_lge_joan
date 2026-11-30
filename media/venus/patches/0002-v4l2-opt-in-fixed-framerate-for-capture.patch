@@ -1,0 +1,26 @@
+diff --git a/components/EncodeComponent.cpp b/components/EncodeComponent.cpp
+index 901ae16..d3dd1ec 100644
+--- a/components/EncodeComponent.cpp
++++ b/components/EncodeComponent.cpp
+@@ -19,6 +19,7 @@
+ #include <android/hardware/graphics/common/1.0/types.h>
+ #include <base/bind.h>
+ #include <base/bind_helpers.h>
++#include <cutils/properties.h>
+ #include <log/log.h>
+ #include <media/stagefright/MediaDefs.h>
+ #include <ui/GraphicBuffer.h>
+@@ -731,7 +732,12 @@ bool EncodeComponent::encode(C2ConstGraphicBlock block, uint64_t index, int64_t
+ 
+     // Dynamically adjust framerate based on the frame's timestamp if required.
+     constexpr int64_t kMaxFramerateDiff = 5;
+-    if (mLastFrameTime && (timestamp > *mLastFrameTime)) {
++    // Optional fixed-rate capture: a dropped input frame must not lower the
++    // nominal device rate and its performance vote. Explicit client rate
++    // changes are still handled by updateEncodingParameters().
++    static const bool fixedFramerate =
++            property_get_bool("vendor.v4l2_codec2.encoder.fixed_framerate", false);
++    if (!fixedFramerate && mLastFrameTime && (timestamp > *mLastFrameTime)) {
+         int64_t newFramerate = std::max(
+                 static_cast<int64_t>(std::round(1000000.0 / (timestamp - *mLastFrameTime))),
+                 static_cast<int64_t>(1LL));

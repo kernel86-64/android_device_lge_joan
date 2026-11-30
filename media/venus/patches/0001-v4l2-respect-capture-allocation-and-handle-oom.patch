@@ -1,0 +1,39 @@
+diff --git a/components/EncodeComponent.cpp b/components/EncodeComponent.cpp
+index 65de283..901ae16 100644
+--- a/components/EncodeComponent.cpp
++++ b/components/EncodeComponent.cpp
+@@ -819,6 +819,8 @@ void EncodeComponent::fetchOutputBlock(uint32_t size, std::unique_ptr<BitstreamB
+     if (status != C2_OK) {
+         ALOGE("Failed to fetch linear block (error: %d)", status);
+         reportError(status);
++        buffer->reset();
++        return;
+     }
+ 
+     *buffer = std::make_unique<BitstreamBuffer>(std::move(block), 0, size);
+diff --git a/v4l2/V4L2Encoder.cpp b/v4l2/V4L2Encoder.cpp
+index 730827c..c20c1e2 100644
+--- a/v4l2/V4L2Encoder.cpp
++++ b/v4l2/V4L2Encoder.cpp
+@@ -796,7 +796,9 @@ bool V4L2Encoder::enqueueInputBuffer(std::unique_ptr<InputFrame> frame) {
+         buffer->setPlaneDataOffset(0, planes[0].mOffset);
+         bytesUsed += planes[0].mOffset;
+         // Workaround: filling length should not be needed. This is a bug of videobuf2 library.
+-        buffer->setPlaneSize(0, bytesUsed);
++        // REQBUFS may round the imported allocation up beyond the coded
++        // pixel payload. Preserve QUERYBUF's minimum length in DMABUF QBUF.
++        buffer->setPlaneSize(0, std::max(bytesUsed, buffer->getPlaneSize(0)));
+         buffer->setPlaneBytesUsed(0, bytesUsed);
+         // We only have one memory plane so we shall submit only one FD. The others are duplicates
+         // of the first one anyway.
+@@ -832,6 +834,10 @@ bool V4L2Encoder::enqueueOutputBuffer() {
+     }
+ 
+     std::unique_ptr<BitstreamBuffer> bitstreamBuffer;
++    // Firmware may raise the minimum allocation during REQBUFS after G_FMT.
++    // QUERYBUF is authoritative for the size passed back in a DMABUF QBUF.
++    mOutputBufferSize = std::max(mOutputBufferSize,
++                                static_cast<uint32_t>(buffer->getPlaneSize(0)));
+     mFetchOutputBufferCb.Run(mOutputBufferSize, &bitstreamBuffer);
+     if (!bitstreamBuffer) {
+         ALOGE("Failed to fetch output block");

@@ -1,46 +1,76 @@
 # Experimental Venus / V4L2 Codec2
 
-This integration is disabled by default. Selecting the product variable
-`JOAN_ENABLE_VENUS_CODEC2=true` includes `venus.mk` in the normal build graph.
-It selects the existing `external/v4l2_codec2` AIDL service and vendor
-`libc2plugin_store`, plus an initial AVC-only codec list. This has not been
-built or installed. XML, init, merged VINTF and executable file-context checks
-passed; those checks do not validate C++ compilation or buffer interoperability.
+Disabled by default. `JOAN_ENABLE_VENUS_CODEC2=true` selects the normal
+upstream AIDL service, vendor plugin and AVC codec XML. Apply the source
+patches in `patches/README.md` to external/v4l2_codec2 before building it.
+No full Android build was run for this validation.
 
-The kernel needs the MSM8998 Venus port in `kernel/lge/joan-7.3`; its old
-probe reset the test phone. Automatic Venus module loading is removed from
-BoardConfig/init. On a future build with the kernel changes, first capture
-logs and explicitly request the driver:
+The MSM8998 Venus driver now probes with the 7.3 source port. Android
+MediaCodec testing exposed a static-session DMABUF registration ordering
+bug: the capture queue must import every buffer before LOAD_RESOURCES.
+The kernel fix waits for the complete imported capture pool. Codec2 also
+uses QUERYBUF's minimum plane allocation size, and handles allocation
+failure without dereferencing a null block.
 
-```
+`debug.c2.use_dmabufheaps=1` selects the system heap. The legacy ION shim
+routes masks containing BIT(27), including Codec2's default all-heaps mask,
+to the 32-MB QSEECOM CMA pool; four 8-MB 4K bitstream allocations exhaust it.
+This switch leaves TrustZone allocations unchanged. AIDL transport and
+H.264 encoder support are enabled explicitly by venus.mk.
+
+On 2026-11-30 a native test daemon registered through an existing framework
+AIDL instance in RAM; this debug harness is not shipped. Android MediaCodec
+encoded all 60 synthetic input frames and delivered EOS at 3840x2160/30,
+2560x1440/60, 1920x1080/120 and 1280x720/240. These short tests establish
+buffer interoperability, not sustained real-time throughput. AVC encoder
+XML bounds cover these test requests; no performance points are declared.
+Decoder limits remain initial and unvalidated.
+
+A camera-to-MediaCodec byte-buffer test produced a fully decodable 4K MP4:
+150/150 frames, no codec/mux errors, seven dropped capture requests, 7.29 s
+(about 20.6 FPS). QHD completed 180 frames at ~39.4 FPS, 1080p completed
+240 at ~76.2 FPS, and 720p completed 480 at ~102.7 FPS. The high-FPS IPA
+control-history crash was fixed; all four camera clips finished with EOS. That harness uses CPU copies and does not establish stable 4K30. Proper vendor service packaging and Aperture integration remain to be validated;
+the native Camera2 Surface diagnostic works (see the follow-up below). Keep this opt-in.
+
+On a build containing the changed kernel and optional package, capture logs
+and request the driver, then the service:
+
+```sh
 adb shell setprop vendor.joan.venus.enable 1
-```
-
-Wait for the modprobe to finish and inspect `/sys/class/video4linux/*/name`
-for the Venus encoder and decoder, not just the existing CAMSS capture nodes.
-Only after a successful probe, on a build including the optional service:
-
-```
 adb shell setprop vendor.joan.venus.codec2 1
 ```
 
-The service override is disabled at boot and adds the camera group because
-the device's V4L2 nodes are system:camera 0660. Its VINTF fragment comes only
-from the package; do not merge another copy into the main manifest. Existing
-software codecs remain available, but hardware codec selection and fallback
-still need runtime testing. Both manual triggers are volatile.
+Both triggers are volatile. Discover encoder/decoder nodes through
+`/sys/class/video4linux/*/name`; node numbers can change. The service's
+VINTF fragment comes from its package: do not add a second main-manifest
+entry. Do not restart servicemanager/vold to refresh a manifest on a live
+FBE device. Kernel notes: `docs/joan-venus-bringup.md` in the 7.3 tree.
 
-Initial advertised limits are AVC up to 1920x1088/30, one encoder and one
-decoder instance, with no measured performance-point or secure-codec claims.
-These are conservative test limits, not a statement that hardware validation
-has passed. Native portrait screen recordings above the advertised dimensions
-should continue to use an appropriate software codec.
 
-The pool mask follows v4l2_codec2's BLOB-backed configuration. The existing
-framework AIDL input-surface setting is retained. Legacy Adreno gralloc buffer
-layouts, stride/alignment and dma-buf imports need particular attention:
-changing a codec XML file alone does not establish compatibility.
+## Recording follow-up, 2026-11-30
 
-Start with short 720p AVC files and encode sessions, then test EOS, seeks,
-camera recordings and repeated open/close. Kernel source notes are in
-`kernel/lge/joan-7.3/docs/joan-venus-bringup.md`.
+Exact 2328x1744 full-field NV12 capture now passes on device, with about
+51-53 delivered FPS in the native 60-frame test. The requested sensor timing
+is 60 FPS; this is not a measured sustained 60-FPS recording result.
+
+Camera2 Surface input to Venus works in a RAM-only diagnostic service.
+QHD60 produced a fully decoded MP4 at about 59.2 FPS. A short 720p240 run
+reached about 220.8 FPS with a fully decoded MP4; subsequent runs were
+slower (about 154-202 FPS). Stable 240-FPS recording is not established.
+An earlier 1080p120 attempt ended in a spontaneous reboot before the file
+was safely saved. Newer MMAP-path 4K30 and 4:3 recordings still need testing.
+
+Codec2 patches keep the client frame rate fixed when explicitly requested,
+synchronize DMA bitstream reads and optionally use a permanent V4L2 MMAP
+output ring with small CPU-owned compressed packets. Earlier fast clips
+with incoherent DMA output were corrupt and are not validation evidence.
+The MSM8998 kernel votes the existing 533-MHz OPP for high encoding loads.
+An opt-in LIBCAMERA_JOAN_PROFILE=1 aggregate profile attributes about 4 ms
+per 720p frame to NV12 mapping, synchronization, copying and statistics.
+Direct ISP capture into Surface buffers is the next experiment, not yet
+implemented. No constrained high-speed sessions/batching are advertised.
+
+Spontaneous resets remain unresolved; the latest resets have no captured
+panic/pstore identifying their cause. The production vendor Codec2 service
+still needs validation; the debug composite service is not shipped.

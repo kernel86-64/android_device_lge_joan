@@ -1,0 +1,56 @@
+diff --git a/v4l2/V4L2Encoder.cpp b/v4l2/V4L2Encoder.cpp
+index c20c1e2..86fad11 100644
+--- a/v4l2/V4L2Encoder.cpp
++++ b/v4l2/V4L2Encoder.cpp
+@@ -8,6 +8,10 @@
+ #include <v4l2_codec2/v4l2/V4L2Encoder.h>
+ 
+ #include <stdint.h>
++#include <cerrno>
++#include <cstring>
++#include <linux/dma-buf.h>
++#include <sys/ioctl.h>
+ #include <optional>
+ #include <vector>
+ 
+@@ -26,6 +30,27 @@ namespace android {
+ 
+ namespace {
+ 
++// C2DmaBufAllocation maps CPU views without performing DMA cache ownership
++// transitions. vb2 also skips those transitions for imported DMA buffers.
++// Keep the encoded allocation alive until this CPU-read scope has ended.
++class ScopedBitstreamRead {
++public:
++    explicit ScopedBitstreamRead(int fd) : mFd(fd), mValid(sync(DMA_BUF_SYNC_START)) {}
++    ~ScopedBitstreamRead() { if (mValid) sync(DMA_BUF_SYNC_END); }
++    bool valid() const { return mValid; }
++private:
++    bool sync(uint64_t step) {
++        dma_buf_sync access = {DMA_BUF_SYNC_READ | step};
++        int result;
++        do { result = ioctl(mFd, DMA_BUF_IOCTL_SYNC, &access); }
++        while (result < 0 && (errno == EINTR || errno == EAGAIN));
++        if (result < 0) ALOGE("Bitstream CPU cache sync failed: %s", strerror(errno));
++        return result == 0;
++    }
++    int mFd;
++    bool mValid;
++};
++
+ // The maximum size for output buffer, which is chosen empirically for a 1080p video.
+ constexpr size_t kMaxBitstreamBufferSizeInBytes = 2 * 1024 * 1024;  // 2MB
+ // The frame size for 1080p (FHD) video in pixels.
+@@ -946,6 +971,12 @@ bool V4L2Encoder::dequeueOutputBuffer() {
+     std::unique_ptr<BitstreamBuffer> bitstreamBuffer =
+             std::move(mOutputBuffers[buffer->bufferId()]);
+     if (encodedDataSize > 0) {
++        auto heldBlock = bitstreamBuffer->dmabuf;
++        ScopedBitstreamRead cpuRead(heldBlock->handle()->data[0]);
++        if (!cpuRead.valid()) {
++            onError();
++            return false;
++        }
+         if (!mInjectParamsBeforeIDR) {
+             // No need to inject SPS or PPS before IDR frames, we can just return the buffer as-is.
+             mOutputBufferDoneCb.Run(encodedDataSize, timestamp.InMicroseconds(),
