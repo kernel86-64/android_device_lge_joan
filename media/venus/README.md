@@ -78,3 +78,25 @@ implemented. No constrained high-speed sessions/batching are advertised.
 Spontaneous resets remain unresolved; the latest resets have no captured
 panic/pstore identifying their cause. The production vendor Codec2 service
 still needs validation; the debug composite service is not shipped.
+
+## Aperture resolution profiles
+
+With JOAN_ENABLE_VENUS_CODEC2 enabled, media_profiles_V1_0.xml supplies AVC
+recording profiles for camera 0: 480p/720p/1080p30, QHD60 and UHD30. Other
+cameras retain up to 1080p30 profiles; this is configuration, not a new
+throughput certification for the RDI/SoftISP sensors. No constrained high-speed
+profiles are declared. AAC stays mono/44.1 kHz/96 kbit/s. AOSP's native
+MediaProfiles parser successfully read all entries on device. NDK codec
+capability queries confirmed that Venus advertises QHD60/UHD30 while the
+software AVC encoder cannot encode these dimensions.
+
+Aperture uses CameraX EncoderProfiles in addition to camera stream metadata.
+Having a resolution in HAL metadata alone does not ensure a quality menu item.
+The profiles were previously absent, and CameraX listed only FHD/HD/SD.
+The Aperture source overlay enables QHD60 and removes 120 FPS for QHD and
+60/120 FPS for UHD. It takes effect in the next normal Android build.
+
+For the RAM test, Android's preloaded CamcorderProfile cached the old profiles
+in Zygote. A controlled framework-only restart reloads the XML while retaining
+test modules/RAM mounts; ordinary full kernel reboot would discard the RAM
+files. Never restart servicemanager/vold to refresh this configuration.

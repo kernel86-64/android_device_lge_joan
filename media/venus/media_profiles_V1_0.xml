@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Experimental Venus recording profiles; installed only with JOAN_ENABLE_VENUS_CODEC2. -->
+<MediaSettings>
+    <CamcorderProfiles cameraId="0" startOffsetMs="1000">
+        <EncoderProfile quality="480p" fileFormat="mp4" duration="60">
+            <Video codec="h264" bitRate="2000000" width="720" height="480" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="44100" channels="1" />
+        </EncoderProfile>
+        <EncoderProfile quality="720p" fileFormat="mp4" duration="60">
+            <Video codec="h264" bitRate="6000000" width="1280" height="720" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="44100" channels="1" />
+        </EncoderProfile>
+        <EncoderProfile quality="1080p" fileFormat="mp4" duration="60">
+            <Video codec="h264" bitRate="12000000" width="1920" height="1080" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="44100" channels="1" />
+        </EncoderProfile>
+        <EncoderProfile quality="qhd" fileFormat="mp4" duration="60">
+            <Video codec="h264" bitRate="24000000" width="2560" height="1440" frameRate="60" />
+            <Audio codec="aac" bitRate="96000" sampleRate="44100" channels="1" />
+        </EncoderProfile>
+        <EncoderProfile quality="2160p" fileFormat="mp4" duration="60">
+            <Video codec="h264" bitRate="40000000" width="3840" height="2160" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="44100" channels="1" />
+        </EncoderProfile>
+        <EncoderProfile quality="timelapse480p" fileFormat="mp4" duration="60">
+            <Video codec="h264" bitRate="2000000" width="720" height="480" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="44100" channels="1" />
+        </EncoderProfile>
+        <ImageEncoding quality="95" />
+        <ImageEncoding quality="90" />
+        <ImageEncoding quality="80" />
+        <ImageDecoding memCap="20000000" />
+    </CamcorderProfiles>
+    <CamcorderProfiles cameraId="1" startOffsetMs="1000">
+        <EncoderProfile quality="480p" fileFormat="mp4" duration="60">
+            <Video codec="h264" bitRate="2000000" width="720" height="480" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="44100" channels="1" />
+        </EncoderProfile>
+        <EncoderProfile quality="720p" fileFormat="mp4" duration="60">
+            <Video codec="h264" bitRate="6000000" width="1280" height="720" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="44100" channels="1" />
+        </EncoderProfile>
+        <EncoderProfile quality="1080p" fileFormat="mp4" duration="60">
+            <Video codec="h264" bitRate="12000000" width="1920" height="1080" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="44100" channels="1" />
+        </EncoderProfile>
+        <EncoderProfile quality="timelapse480p" fileFormat="mp4" duration="60">
+            <Video codec="h264" bitRate="2000000" width="720" height="480" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="44100" channels="1" />
+        </EncoderProfile>
+        <ImageEncoding quality="95" />
+        <ImageEncoding quality="90" />
+        <ImageEncoding quality="80" />
+        <ImageDecoding memCap="20000000" />
+    </CamcorderProfiles>
+    <CamcorderProfiles cameraId="2" startOffsetMs="1000">
+        <EncoderProfile quality="480p" fileFormat="mp4" duration="60">
+            <Video codec="h264" bitRate="2000000" width="720" height="480" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="44100" channels="1" />
+        </EncoderProfile>
+        <EncoderProfile quality="720p" fileFormat="mp4" duration="60">
+            <Video codec="h264" bitRate="6000000" width="1280" height="720" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="44100" channels="1" />
+        </EncoderProfile>
+        <EncoderProfile quality="1080p" fileFormat="mp4" duration="60">
+            <Video codec="h264" bitRate="12000000" width="1920" height="1080" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="44100" channels="1" />
+        </EncoderProfile>
+        <EncoderProfile quality="timelapse480p" fileFormat="mp4" duration="60">
+            <Video codec="h264" bitRate="2000000" width="720" height="480" frameRate="30" />
+            <Audio codec="aac" bitRate="96000" sampleRate="44100" channels="1" />
+        </EncoderProfile>
+        <ImageEncoding quality="95" />
+        <ImageEncoding quality="90" />
+        <ImageEncoding quality="80" />
+        <ImageDecoding memCap="20000000" />
+    </CamcorderProfiles>
+    <EncoderOutputFileFormat name="mp4" />
+    <EncoderOutputFileFormat name="3gp" />
+    <VideoEncoderCap name="h264" enabled="true" minBitRate="1" maxBitRate="80000000"
+        minFrameWidth="96" maxFrameWidth="3840" minFrameHeight="96" maxFrameHeight="2160"
+        minFrameRate="1" maxFrameRate="240" />
+    <AudioEncoderCap name="aac" enabled="true" minBitRate="8000" maxBitRate="320000"
+        minSampleRate="8000" maxSampleRate="48000" minChannels="1" maxChannels="2" />
+    <VideoDecoderCap name="wmv" enabled="false" />
+    <AudioDecoderCap name="wma" enabled="false" />
+</MediaSettings>

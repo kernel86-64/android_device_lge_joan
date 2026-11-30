@@ -145,7 +145,7 @@ strictly increasing PTS. See nv12m-results-20261130.json.
 matching camera bundle/modules. It replaces the existing provider, applies
 camera-daemon/top-app task groups and starts cameraserver. Run it explicitly
 under nohup with stdout/stderr redirected to a file. The default FPS cap is
-30; the operator may export LIBCAMERA_ANDROID_MAX_FPS=60/120/240 separately.
+30; the operator may export LIBCAMERA_ANDROID_MAX_FPS=60 (or 120/240) separately.
 No file installation, persistent property, flash or userdata change is made.
 
 The script ignores SIGPIPE before exec. A manual provider previously died
