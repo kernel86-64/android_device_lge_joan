@@ -101,3 +101,27 @@ startup/drain and were ~29.0, ~99.7, ~59.3, ~59.7 FPS respectively. These
 short runs do not establish thermal stability or sustained 1080p120.
 Android FPS selection was found not to reach libcamera controls; these
 runs used the selected sensor mode's default timing, pending that HAL fix.
+
+## Reproduce Camera2 Surface recording
+
+`surface_record_benchmark.cpp` is the native NDK Camera2 test used for the
+Surface results above. It opens camera ID 0, requests a fixed AE FPS range,
+connects the camera directly to the c2.v4l2.avc.encoder input Surface, and
+muxes AVC into MP4 at 24 Mbit/s. It waits for EOS and fsyncs the completed
+file before stopping the codec. Expected abort callbacks during shutdown
+are ignored. The reported capture rate includes startup transients; inspect
+packet intervals separately. This tool neither configures the driver nor
+installs/enables a Codec2 service.
+
+```sh
+python3 device/lge/joan/camera/spectra180/build_surface_record_benchmark.py \
+  --ndk /path/to/android-ndk-r30 --android /path/to/lineage-24.0 \
+  --output /tmp/camera-surface-record
+```
+
+Run on the already configured diagnostic device with camera services running:
+`camera-surface-record WIDTH HEIGHT FPS SECONDS OUTPUT.mp4`. The internal
+duration is limited to 20 seconds; use an external hard timeout too, since
+platform shutdown can block. Camera ID 0 must be the intended main sensor.
+The binary requires existing libbinder_ndk at build time and uses system
+media/Camera2 libraries at runtime. No Soong or image build is invoked.
