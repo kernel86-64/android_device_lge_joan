@@ -161,3 +161,14 @@ passed full decoding and monotonic packet PTS checks. Median packet rates
 in the middle half were 24.00, 30.00, 60.00 and 29.99 FPS respectively;
 whole-clip averages include startup/drain. Results are saved under
 ../spectra180/fps-control-results-20261130.json.
+
+0008 caches NV12 gralloc plane descriptions in CameraDevice using all
+handle FD device/inode identities plus pixel format/modifier and dimensions.
+This avoids repeated legacy gralloc layout lock/unlock for cloned handles.
+Cached planes retain image SharedFDs; the cache is bounded to 16 allocations
+and cleared on configure/close. Other formats keep their previous path.
+720p recording completed at ~171 FPS (no overall speedup demonstrated).
+Subsequent 4K30 and 2328x1744/60 recordings across reconfiguration both
+completed with EOS, fully decoded MP4s and strictly increasing packet PTS.
+The speculative Codec2 coherent_input shortcut did not provide a repeatable
+gain and was reverted; it is not part of this source series.

@@ -1,0 +1,20 @@
+{
+  "4k30": {
+    "exit": 0,
+    "result": "RESULT status=0 frames=116 encoded=119 eos=1 camera_error=0 mux_errors=0 capture_fps=29.780",
+    "packets": 119,
+    "non_increasing_pts": 0,
+    "avg_frame_rate": "2142000/82081",
+    "decode_exit": 0,
+    "decode_log": ""
+  },
+  "4by3-60": {
+    "exit": 0,
+    "result": "RESULT status=0 frames=243 encoded=246 eos=1 camera_error=0 mux_errors=0 capture_fps=60.265",
+    "packets": 246,
+    "non_increasing_pts": 0,
+    "avg_frame_rate": "11070000/211553",
+    "decode_exit": 0,
+    "decode_log": ""
+  }
+}

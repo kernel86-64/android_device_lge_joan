@@ -1,0 +1,90 @@
+diff --git a/src/android/camera_device.cpp b/src/android/camera_device.cpp
+index 79f3b95..00261a3 100644
+--- a/src/android/camera_device.cpp
++++ b/src/android/camera_device.cpp
+@@ -11,6 +11,7 @@
+ #include <fstream>
+ #include <set>
+ #include <sys/mman.h>
++#include <sys/stat.h>
+ #include <unistd.h>
+ #include <vector>
+ 
+@@ -449,6 +450,7 @@ void CameraDevice::stop()
+ 	}
+ 
+ 	streams_.clear();
++	planeLayoutCache_.clear();
+ 
+ 	state_ = State::Stopped;
+ }
+@@ -559,6 +561,7 @@ int CameraDevice::configureStreams(camera3_stream_configuration_t *stream_list)
+ 	 * reallocation.
+ 	 */
+ 	streams_.clear();
++	planeLayoutCache_.clear();
+ 	streams_.reserve(stream_list->num_streams);
+ 
+ 	std::vector<Camera3StreamConfig> streamConfigs;
+@@ -911,6 +914,34 @@ std::unique_ptr<HALFrameBuffer>
+ CameraDevice::createFrameBuffer(const buffer_handle_t camera3buffer,
+ 				PixelFormat pixelFormat, const Size &size)
+ {
++	/* Querying legacy gralloc's NV12 layout entails a CPU lock/unlock,
++	 * including cache maintenance. Reuse plane descriptions across cloned
++	 * handles of the same allocation. Include all DMA-buf identities, format
++	 * and dimensions; never rely on transient handle/FD addresses. Cached
++	 * planes own SharedFDs, preventing image inode reuse. Other formats keep
++	 * their existing backend path.
++	 */
++	std::vector<uint64_t> layoutKey;
++	if (pixelFormat == formats::NV12) {
++		layoutKey = { pixelFormat.fourcc(), pixelFormat.modifier(),
++			      size.width, size.height,
++			      static_cast<uint64_t>(camera3buffer->numFds) };
++		for (int i = 0; i < camera3buffer->numFds; ++i) {
++			struct stat status;
++			if (fstat(camera3buffer->data[i], &status)) {
++				layoutKey.clear();
++				break;
++			}
++			layoutKey.push_back(status.st_dev);
++			layoutKey.push_back(status.st_ino);
++		}
++		if (!layoutKey.empty()) {
++			auto cached = planeLayoutCache_.find(layoutKey);
++			if (cached != planeLayoutCache_.end())
++				return std::make_unique<HALFrameBuffer>(cached->second, camera3buffer);
++		}
++	}
++
+ 	CameraBuffer buf(camera3buffer, pixelFormat, size, PROT_READ);
+ 	if (!buf.isValid()) {
+ 		LOG(HAL, Fatal) << "Failed to create CameraBuffer";
+@@ -933,6 +964,13 @@ CameraDevice::createFrameBuffer(const buffer_handle_t camera3buffer,
+ 		planes[i].length = buf.size(i);
+ 	}
+ 
++	if (!layoutKey.empty()) {
++		constexpr size_t kMaxCachedLayouts = 16;
++		if (planeLayoutCache_.size() >= kMaxCachedLayouts)
++			planeLayoutCache_.erase(planeLayoutCache_.begin());
++		planeLayoutCache_.emplace(std::move(layoutKey), planes);
++	}
++
+ 	return std::make_unique<HALFrameBuffer>(planes, camera3buffer);
+ }
+ 
+diff --git a/src/android/camera_device.h b/src/android/camera_device.h
+index 91440d5..7e9090b 100644
+--- a/src/android/camera_device.h
++++ b/src/android/camera_device.h
+@@ -120,6 +120,8 @@ private:
+ 	const camera3_callback_ops_t *callbacks_;
+ 
+ 	std::vector<CameraStream> streams_;
++	/* NV12 gralloc layouts are immutable for an allocation/configuration. */
++	std::map<std::vector<uint64_t>, std::vector<libcamera::FrameBuffer::Plane>> planeLayoutCache_;
+ 
+ 	libcamera::Mutex descriptorsMutex_ LIBCAMERA_TSA_ACQUIRED_AFTER(stateMutex_);
+ 	std::queue<std::unique_ptr<Camera3RequestDescriptor>> descriptors_
