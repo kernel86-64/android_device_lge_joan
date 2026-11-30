@@ -54,6 +54,42 @@ BOARD_KERNEL_CMDLINE := \
 ifeq ($(JOAN_DEBUG),true)
 BOARD_KERNEL_CMDLINE += androidboot.joan.bootlog=1
 endif
+# Stock sensor timings only; Android high-speed sessions remain experimental.
+ifneq ($(strip $(JOAN_CAMERA_VIDEO_FPS)),)
+ifneq ($(words $(JOAN_CAMERA_VIDEO_FPS)),1)
+$(error JOAN_CAMERA_VIDEO_FPS must contain one value)
+endif
+ifeq ($(filter $(JOAN_CAMERA_VIDEO_FPS),0 60 120 240),)
+$(error JOAN_CAMERA_VIDEO_FPS must be 0, 60, 120 or 240)
+endif
+BOARD_KERNEL_CMDLINE += imx351.video_fps=$(JOAN_CAMERA_VIDEO_FPS)
+endif
+# Additional sensor ROIs stay opt-in until Android recording validation.
+JOAN_CAMERA_QHD60 ?= false
+JOAN_CAMERA_HD240 ?= false
+JOAN_CAMERA_FULL_FOV60 ?= false
+ifeq ($(JOAN_CAMERA_QHD60),true)
+BOARD_KERNEL_CMDLINE += imx351.qhd60=1
+endif
+ifeq ($(JOAN_CAMERA_HD240),true)
+BOARD_KERNEL_CMDLINE += imx351.hd240=1
+endif
+ifeq ($(JOAN_CAMERA_FULL_FOV60),true)
+BOARD_KERNEL_CMDLINE += imx351.full_fov60=1
+endif
+# Spectra180 on IMX351; set off to fall back to the RDI/CPU ISP pipeline.
+JOAN_SPECTRA180_TEST ?= color
+ifneq ($(strip $(JOAN_SPECTRA180_TEST)),)
+ifeq ($(JOAN_SPECTRA180_TEST),off)
+BOARD_KERNEL_CMDLINE += qcom_camss.vfe48_isp=0
+else ifeq ($(JOAN_SPECTRA180_TEST),mono)
+BOARD_KERNEL_CMDLINE += qcom_camss.vfe48_isp=1
+else ifeq ($(JOAN_SPECTRA180_TEST),color)
+BOARD_KERNEL_CMDLINE += qcom_camss.vfe48_isp=2
+else
+$(error JOAN_SPECTRA180_TEST must be off, mono or color)
+endif
+endif
 BOARD_KERNEL_IMAGE_NAME := Image.gz
 BOARD_KERNEL_APPEND_DTBS := qcom/msm8998-lg-joan.dtb
 TARGET_KERNEL_SOURCE := kernel/lge/joan-7.3

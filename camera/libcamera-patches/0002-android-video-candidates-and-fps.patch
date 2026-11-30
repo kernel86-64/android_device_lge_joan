@@ -1,0 +1,139 @@
+diff --git a/src/android/camera_capabilities.cpp b/src/android/camera_capabilities.cpp
+index d6bfeb2..6306e5f 100644
+--- a/src/android/camera_capabilities.cpp
++++ b/src/android/camera_capabilities.cpp
+@@ -14,6 +14,7 @@
+ #include <map>
+ #include <span>
+ #include <stdint.h>
++#include <string>
+ #include <type_traits>
+ 
+ #include <hardware/camera3.h>
+@@ -46,10 +47,14 @@ namespace {
+ const std::vector<Size> camera3Resolutions = {
+ 	{ 320, 240 },
+ 	{ 640, 480 },
++	{ 720, 480 },
++	{ 854, 480 },
+ 	{ 1280, 720 },
+ 	{ 1280, 960 },
+ 	{ 1600, 1200 },
+-	{ 1920, 1080 }
++	{ 1920, 1080 },
++	{ 2560, 1440 },
++	{ 3840, 2160 }
+ };
+ 
+ /*
+@@ -693,26 +698,14 @@ int CameraCapabilities::initializeStreamConfigurations()
+ 			int64_t maxFrameDuration = frameDurations->second.max().get<int64_t>() * 1000;
+ 
+ 			/*
+-			 * Cap min frame duration to 30 FPS with 1% tolerance.
+-			 *
+-			 * 30 frames per second has been validated as the most
+-			 * opportune frame rate for quality tuning, and power
+-			 * vs performances budget on Intel IPU3-based
+-			 * Chromebooks.
+-			 *
+-			 * \todo This is a platform-specific decision that needs
+-			 * to be abstracted and delegated to the configuration
+-			 * file.
+-			 *
+-			 * \todo libcamera only allows to control frame duration
+-			 * through the per-request controls::FrameDuration
+-			 * control. If we cap the durations here, we should be
+-			 * capable of configuring the camera to operate at such
+-			 * duration without requiring to have the FrameDuration
+-			 * control to be specified for each Request. Defer this
+-			 * to the in-development configuration API rework.
++			 * Keep the default 30 FPS budget. Higher rates are an
++			 * explicit development opt-in, still bounded by the
++			 * configured sensor's actual FrameDurationLimits.
++			 * This does not implement constrained high-speed sessions.
+ 			 */
+-			int64_t minFrameDurationCap = 1e9 / 30.0;
++			const char *fpsSetting = utils::secure_getenv("LIBCAMERA_ANDROID_MAX_FPS");
++			unsigned int fpsCap = fpsSetting && std::string(fpsSetting) == "60" ? 60 : 30;
++			int64_t minFrameDurationCap = 1000000000LL / fpsCap;
+ 			if (minFrameDuration < minFrameDurationCap) {
+ 				float tolerance =
+ 					(minFrameDurationCap - minFrameDuration) * 100.0 / minFrameDurationCap;
+@@ -1375,7 +1368,6 @@ int CameraCapabilities::initializeStaticMetadata()
+ 	std::vector<uint32_t> availableStreamConfigurations;
+ 	std::vector<int64_t> minFrameDurations;
+ 	int maxYUVFps = 0;
+-	Size maxYUVSize;
+ 
+ 	availableStreamConfigurations.reserve(streamConfigurations_.size() * 4);
+ 	minFrameDurations.reserve(streamConfigurations_.size() * 4);
+@@ -1391,14 +1383,12 @@ int CameraCapabilities::initializeStaticMetadata()
+ 			static_cast<unsigned int>(floor(1e9 / entry.minFrameDurationNsec));
+ 
+ 		/*
+-		 * Collect the FPS of the maximum YUV output size to populate
+-		 * AE_AVAILABLE_TARGET_FPS_RANGE
++		 * AE ranges describe the camera, while each output size retains
++		 * its own minimum frame duration. A slow full-resolution still
++		 * stream must not cap the rate of a smaller video stream.
+ 		 */
+-		if (entry.androidFormat == HAL_PIXEL_FORMAT_YCbCr_420_888 &&
+-		    entry.resolution > maxYUVSize) {
+-			maxYUVSize = entry.resolution;
+-			maxYUVFps = fps;
+-		}
++		if (entry.androidFormat == HAL_PIXEL_FORMAT_YCbCr_420_888)
++			maxYUVFps = std::max(maxYUVFps, static_cast<int>(fps));
+ 
+ 		/* Stream configuration map. */
+ 		availableStreamConfigurations.push_back(entry.androidFormat);
+@@ -1427,7 +1417,7 @@ int CameraCapabilities::initializeStaticMetadata()
+ 
+ 	/*
+ 	 * Register to the camera service {min, max} and {max, max} with
+-	 * 'max' being the larger YUV stream maximum frame rate and 'min' being
++	 * 'max' being the fastest YUV stream maximum frame rate and 'min' being
+ 	 * the globally minimum frame rate rounded to the next largest integer
+ 	 * as the camera service expects the camera maximum frame duration to be
+ 	 * smaller than 10^9 / minFps.
+@@ -1438,9 +1428,14 @@ int CameraCapabilities::initializeStaticMetadata()
+ 	}
+ 	int32_t minFps = std::min<int32_t>(maxYUVFps,
+ 					 std::max<int32_t>(1, std::ceil(1e9 / maxFrameDuration_)));
+-	int32_t availableAeFpsTarget[] = {
+-		minFps, maxYUVFps, maxYUVFps, maxYUVFps,
+-	};
++	/* Keep the first two ranges for the preview/video template defaults. */
++	std::vector<int32_t> availableAeFpsTarget = { minFps, maxYUVFps };
++	if (minFps != maxYUVFps)
++		availableAeFpsTarget.insert(availableAeFpsTarget.end(), { maxYUVFps, maxYUVFps });
++	for (int32_t fps : { 24, 30, 60 }) {
++		if (fps >= minFps && fps < maxYUVFps)
++			availableAeFpsTarget.insert(availableAeFpsTarget.end(), { fps, fps });
++	}
+ 	staticMetadata_->addEntry(ANDROID_CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES,
+ 				  availableAeFpsTarget);
+ 
+@@ -1578,7 +1573,7 @@ std::unique_ptr<CameraMetadata> CameraCapabilities::requestTemplatePreview() con
+ 
+ 	/*
+ 	 * Assume the AE_AVAILABLE_TARGET_FPS_RANGE static metadata
+-	 * has been assembled as {{min, max} {max, max}}.
++	 * starts with {min, max}, followed by {max, max} if different.
+ 	 */
+ 	requestTemplate->addEntry(ANDROID_CONTROL_AE_TARGET_FPS_RANGE,
+ 				  entry.data.i32, 2);
+@@ -1680,10 +1675,10 @@ std::unique_ptr<CameraMetadata> CameraCapabilities::requestTemplateVideo() const
+ 
+ 	/*
+ 	 * Assume the AE_AVAILABLE_TARGET_FPS_RANGE static metadata
+-	 * has been assembled as {{min, max} {max, max}}.
++	 * starts with {min, max}, followed by {max, max} if different.
+ 	 */
+ 	previewTemplate->updateEntry(ANDROID_CONTROL_AE_TARGET_FPS_RANGE,
+-				     entry.data.i32 + 2, 2);
++				     entry.data.i32 + (entry.count >= 4 ? 2 : 0), 2);
+ 
+ 	return previewTemplate;
+ }

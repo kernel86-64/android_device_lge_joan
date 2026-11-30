@@ -1,0 +1,12 @@
+{
+  "libcamera": "1204a73eb436a4e395fca2198e479c411ee71491",
+  "libjpeg": "a83d12ab3266dae9a9a0ab8f3c1799459d24ed96",
+  "libyuv": "49130481509c59cdd486a05595fd809adafedf39",
+  "date": "2026-11-30",
+  "ndk": "30.0.16248370",
+  "api": 29,
+  "patch_series": "camera/libcamera-patches/000[1234]*.patch",
+  "libexif": "0.6.25",
+  "exif_tar_sha256": "62f74cf3bf673a6e24d2de68f6741643718541f83aca5947e76e3978c25dce83",
+  "note": "Main IMX351 hardware ISP with full-size CSI input, PIX scaling/crop, direct NV12 output and frame-duration controls. Short native capture tests: 4K30/QHD60/1080p120/720p240; Android recording at these modes is still under validation. QHD60/720p240 use narrower sensor crops; linear gamma and incomplete tuning."
+}

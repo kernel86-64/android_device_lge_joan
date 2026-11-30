@@ -1,0 +1,596 @@
+diff --git a/include/libcamera/internal/software_isp/software_isp.h b/include/libcamera/internal/software_isp/software_isp.h
+index 11038c8..2268b5d 100644
+--- a/include/libcamera/internal/software_isp/software_isp.h
++++ b/include/libcamera/internal/software_isp/software_isp.h
+@@ -37,6 +37,7 @@
+ namespace libcamera {
+ 
+ class Debayer;
++class Nv12Processor;
+ class FrameBuffer;
+ class PixelFormat;
+ class Stream;
+@@ -48,7 +49,7 @@ class SoftwareIsp : public Object
+ {
+ public:
+ 	SoftwareIsp(PipelineHandler *pipe, const CameraSensor *sensor,
+-		    ControlInfoMap *ipaControls);
++		    ControlInfoMap *ipaControls, bool hardwareNv12 = false);
+ 	~SoftwareIsp();
+ 
+ 	int loadConfiguration([[maybe_unused]] const std::string &filename) { return 0; }
+@@ -85,6 +86,8 @@ public:
+ 
+ 	Signal<FrameBuffer *> inputBufferReady;
+ 	Signal<FrameBuffer *> outputBufferReady;
++	void setHardwareColourGains(double red, double blue);
++	Signal<double, double> setIspGains;
+ 	Signal<uint32_t, uint32_t> ispStatsReady;
+ 	Signal<uint32_t, const ControlList &> metadataReady;
+ 	Signal<const ControlList &> setSensorControls;
+@@ -96,6 +99,7 @@ private:
+ 	void inputReady(FrameBuffer *input);
+ 	void outputReady(FrameBuffer *output);
+ 	std::unique_ptr<Debayer> debayer_;
++	Nv12Processor *nv12_ = nullptr;
+ 	Thread ispWorkerThread_;
+ 	SharedMemObject<DebayerParams> sharedParams_;
+ 	DebayerParams debayerParams_;
+diff --git a/include/libcamera/internal/software_isp/swstats_cpu.h b/include/libcamera/internal/software_isp/swstats_cpu.h
+index 5518709..0c8ea5f 100644
+--- a/include/libcamera/internal/software_isp/swstats_cpu.h
++++ b/include/libcamera/internal/software_isp/swstats_cpu.h
+@@ -54,6 +54,11 @@ public:
+ 
+ 	int configure(const StreamConfiguration &inputCfg, unsigned int statsBufferCount = 1);
+ 	void setWindow(const Rectangle &window);
++	void setAppliedColourGains(double red, double blue)
++	{
++		appliedRed_ = red;
++		appliedBlue_ = blue;
++	}
+ 	void startFrame(uint32_t frame);
+ 	void finishFrame(uint32_t frame, uint32_t bufferId);
+ 	void processFrame(uint32_t frame, uint32_t bufferId, MappedFrameBuffer &input);
+@@ -103,6 +108,9 @@ private:
+ 	void statsGBRG12PLine0(const uint8_t *src[], SwIspStats &stats);
+ 
+ 	void processBayerFrame2(MappedFrameBuffer &in);
++	void processNv12Frame(MappedFrameBuffer &in);
++	unsigned int inputHeight_ = 0;
++	double appliedRed_ = 1.0, appliedBlue_ = 1.0;
+ 
+ 	processFrameFn processFrame_;
+ 
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index 3d10e4b..985732e 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -7,6 +7,9 @@
+  */
+ 
+ #include <algorithm>
++#ifdef __ANDROID__
++#include <sys/system_properties.h>
++#endif
+ #include <iterator>
+ #include <list>
+ #include <map>
+@@ -368,6 +371,7 @@ public:
+ 
+ 	std::unique_ptr<Converter> converter_;
+ 	std::unique_ptr<SoftwareIsp> swIsp_;
++	bool hardwareIsp_ = false;
+ 	SimpleFrames frameInfo_;
+ 
+ private:
+@@ -490,6 +494,20 @@ SimpleCameraData::SimpleCameraData(SimplePipelineHandler *pipe,
+ 	 * For instance, on the IPU-based i.MX6Q, the shortest path will skip
+ 	 * encoders and image converters, and will end in a CSI capture device.
+ 	 */
++	bool wantHardware = false;
++	const char *setting = utils::secure_getenv("LIBCAMERA_JOAN_ISP");
++	if (setting)
++		wantHardware = std::string(setting) == "1";
++#ifdef __ANDROID__
++	else {
++		char value[PROP_VALUE_MAX] = {};
++		__system_property_get("vendor.joan.camera.hw_isp", value);
++		wantHardware = std::string(value) == "1";
++	}
++#endif
++	hardwareIsp_ = wantHardware && sensor->name().starts_with("imx351 ") &&
++		sensor->device()->getEntityByName("msm_vfe0_pix");
++
+ 	std::unordered_set<MediaEntity *> visited;
+ 	std::queue<std::tuple<MediaEntity *, MediaPad *>> queue;
+ 
+@@ -542,6 +560,9 @@ SimpleCameraData::SimpleCameraData(SimplePipelineHandler *pipe,
+ 		for (const MediaPad *pad : pads) {
+ 			for (MediaLink *link : pad->links()) {
+ 				MediaEntity *next = link->sink()->entity();
++				if (hardwareIsp_ && next->name().starts_with("msm_vfe") &&
++				    next->name().find("_rdi") != std::string::npos)
++					continue;
+ 				if (visited.find(next) == visited.end()) {
+ 					queue.push({ next, link->sink() });
+ 
+@@ -624,7 +645,7 @@ int SimpleCameraData::init()
+ 	 * Instantiate Soft ISP if this is enabled for the given driver and no converter is used.
+ 	 */
+ 	if (!converter_ && pipe->swIspEnabled()) {
+-		swIsp_ = std::make_unique<SoftwareIsp>(pipe, sensor_.get(), &controlInfo_);
++		swIsp_ = std::make_unique<SoftwareIsp>(pipe, sensor_.get(), &controlInfo_, hardwareIsp_);
+ 		if (!swIsp_->isValid()) {
+ 			LOG(SimplePipeline, Warning)
+ 				<< "Failed to create software ISP, disabling software debayering";
+@@ -635,6 +656,26 @@ int SimpleCameraData::init()
+ 			swIsp_->ispStatsReady.connect(this, &SimpleCameraData::ispStatsReady);
+ 			swIsp_->metadataReady.connect(this, &SimpleCameraData::metadataReady);
+ 			swIsp_->setSensorControls.connect(this, &SimpleCameraData::setSensorControls);
++			if (hardwareIsp_) {
++				swIsp_->setIspGains.connect(this, [this, pipe](double red, double blue) {
++					for (const Entity &entity : entities_) {
++						if (entity.entity->name() != "msm_vfe0_pix")
++							continue;
++						V4L2Subdevice *isp = pipe->subdev(entity.entity);
++						const ControlInfoMap &info = isp->controls();
++						if (!info.count(V4L2_CID_RED_BALANCE) || !info.count(V4L2_CID_BLUE_BALANCE))
++							return;
++						int32_t r = std::clamp<int32_t>(red * 128, 32, 1024);
++						int32_t b = std::clamp<int32_t>(blue * 128, 32, 1024);
++						ControlList gains(info);
++						gains.set(V4L2_CID_RED_BALANCE, r);
++						gains.set(V4L2_CID_BLUE_BALANCE, b);
++						if (!isp->setControls(&gains))
++							swIsp_->setHardwareColourGains(r / 128.0, b / 128.0);
++						return;
++					}
++				});
++			}
+ 		}
+ 	}
+ 
+@@ -665,7 +706,9 @@ int SimpleCameraData::init()
+ 
+ 	/* Map the pixel formats to configurations. */
+ 	for (const Configuration &config : configs_) {
+-		formats_[config.captureFormat].push_back(&config);
++		/* NV12 is the internal ISP transport, not a Bayer/raw user stream. */
++		if (!hardwareIsp_)
++			formats_[config.captureFormat].push_back(&config);
+ 
+ 		for (PixelFormat fmt : config.outputFormats)
+ 			formats_[fmt].push_back(&config);
+@@ -1545,7 +1588,8 @@ int SimplePipelineHandler::configure(Camera *camera, CameraConfiguration *c)
+ 
+ 	/* Configure the video node, taking into account any Bayer pattern change. */
+ 	V4L2PixelFormat videoFormat;
+-	if (format.code == pipeConfig->code) {
++	/* PIX changes the bus code from Bayer to YUV, independently of flips. */
++	if (data->hardwareIsp_ || format.code == pipeConfig->code) {
+ 		videoFormat = video->toV4L2PixelFormat(pipeConfig->captureFormat);
+ 	} else {
+ 		/*
+diff --git a/src/libcamera/software_isp/meson.build b/src/libcamera/software_isp/meson.build
+index 15f9e40..d4764c9 100644
+--- a/src/libcamera/software_isp/meson.build
++++ b/src/libcamera/software_isp/meson.build
+@@ -38,3 +38,10 @@ if mesa_works
+         libglesv2,
+     ]
+ endif
++
++# Leave non-Android software ISP builds independent of libyuv.
++config_h.set('HAVE_JOAN_ISP', get_option('android').enabled())
++if get_option('android').enabled()
++    libcamera_internal_sources += files('nv12_processor.cpp')
++    libcamera_deps += dependency('libyuv')
++endif
+diff --git a/src/libcamera/software_isp/nv12_processor.cpp b/src/libcamera/software_isp/nv12_processor.cpp
+new file mode 100644
+index 0000000..53cbf19
+--- /dev/null
++++ b/src/libcamera/software_isp/nv12_processor.cpp
+@@ -0,0 +1,198 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++
++#include "nv12_processor.h"
++
++#include <algorithm>
++#include <errno.h>
++#include <sys/stat.h>
++
++#include <libyuv.h>
++
++#include <libcamera/formats.h>
++
++#include "libcamera/internal/framebuffer.h"
++
++namespace libcamera {
++
++Nv12Processor::Nv12Processor(std::unique_ptr<SwStatsCpu> stats, const CameraManager &cm)
++	: Debayer(cm), stats_(std::move(stats))
++{
++	swapRedBlueGains_ = false;
++}
++
++std::vector<PixelFormat> Nv12Processor::formats(PixelFormat input)
++{
++	if (input != formats::NV12)
++		return {};
++	return { formats::RGB888, formats::XRGB8888, formats::ARGB8888,
++		 formats::BGR888, formats::XBGR8888, formats::ABGR8888 };
++}
++
++SizeRange Nv12Processor::sizes(PixelFormat input, const Size &size)
++{
++	return input == formats::NV12 ? SizeRange(Size(16, 4), size, 2, 2) : SizeRange();
++}
++
++std::tuple<unsigned int, unsigned int>
++Nv12Processor::strideAndFrameSize(const PixelFormat &format, const Size &size)
++{
++	auto supported = formats(formats::NV12);
++	if (std::find(supported.begin(), supported.end(), format) == supported.end())
++		return { 0, 0 };
++	unsigned int bytes = format == formats::RGB888 || format == formats::BGR888 ? 3 : 4;
++	unsigned int stride = (size.width * bytes + 3) & ~3;
++	return { stride, stride * size.height };
++}
++
++int Nv12Processor::configure(const StreamConfiguration &input,
++	const std::vector<std::reference_wrapper<const StreamConfiguration>> &outputs,
++	[[maybe_unused]] bool ccmEnabled, [[maybe_unused]] bool lscEnabled)
++{
++	if (input.pixelFormat != formats::NV12 || outputs.empty() ||
++	    (input.size.width & 1) || (input.size.height & 1))
++		return -EINVAL;
++	input_ = input;
++	outputs_.clear();
++	stop();
++	for (const StreamConfiguration &config : outputs) {
++		auto [minStride, size] = strideAndFrameSize(config.pixelFormat, config.size);
++		if (!size || config.stride < minStride ||
++		    (config.size.width & 1) || (config.size.height & 1))
++			return -EINVAL;
++		Size crop = input.size;
++		if (uint64_t(crop.width) * config.size.height > uint64_t(crop.height) * config.size.width)
++			crop.width = (crop.height * config.size.width / config.size.height) & ~1;
++		else
++			crop.height = (crop.width * config.size.height / config.size.width) & ~1;
++		if (!crop.width || !crop.height)
++			return -EINVAL;
++		Output state;
++		state.config = config;
++		state.crop = Rectangle((input.size.width - crop.width) / 2 & ~1,
++				       (input.size.height - crop.height) / 2 & ~1,
++				       crop.width, crop.height);
++		state.scaled.resize(config.size.width * config.size.height * 3 / 2);
++		outputs_.push_back(std::move(state));
++	}
++	int ret = stats_->configure(input);
++	if (ret)
++		return ret;
++	stats_->setWindow(Rectangle(input.size));
++	LOG(Debayer, Info) << "Spectra NV12 postprocessor: " << input.size
++			   << ", no CPU Bayer processing";
++	return 0;
++}
++
++unsigned int Nv12Processor::frameSize(unsigned int output)
++{
++	return output < outputs_.size() ? outputs_[output].config.frameSize : 0;
++}
++
++MappedFrameBuffer *Nv12Processor::map(FrameBuffer *buffer, bool write)
++{
++	if (!buffer || buffer->planes().empty())
++		return nullptr;
++	struct stat status;
++	if (fstat(buffer->planes()[0].fd.get(), &status))
++		return nullptr;
++	auto &cache = write ? outputMaps_ : inputMaps_;
++	auto it = cache.find(buffer);
++	if (it != cache.end() && it->second.dev == status.st_dev && it->second.ino == status.st_ino)
++		return it->second.map.get();
++	auto mapped = std::make_unique<MappedFrameBuffer>(buffer,
++		write ? MappedFrameBuffer::MapFlag::Write : MappedFrameBuffer::MapFlag::Read);
++	if (!mapped->isValid())
++		return nullptr;
++	MappedFrameBuffer *result = mapped.get();
++	cache.insert_or_assign(buffer, Mapping{ status.st_dev, status.st_ino, std::move(mapped) });
++	return result;
++}
++
++void Nv12Processor::process(uint32_t frame, FrameBuffer *input,
++			    std::vector<FrameBuffer *> outputs, const DebayerParams &params)
++{
++	std::vector<DmaSyncer> syncers;
++	for (const auto &plane : input->planes())
++		syncers.emplace_back(plane.fd, DmaSyncer::SyncType::Read);
++	for (FrameBuffer *output : outputs) {
++		if (output)
++			for (const auto &plane : output->planes())
++				syncers.emplace_back(plane.fd, DmaSyncer::SyncType::Write);
++	}
++	auto *in = map(input, false);
++	size_t ySize = input_.stride * input_.size.height;
++	bool validInput = in && !in->planes().empty() &&
++		in->planes()[0].size() >= ySize &&
++		(in->planes().size() > 1 ? in->planes()[1].size() >= ySize / 2 :
++		 in->planes()[0].size() >= ySize * 3 / 2);
++	LOG(Debayer, Debug) << "NV12 frame " << frame << " input status " << input->metadata().status
++		<< " mapped " << (in ? in->planes()[0].size() : 0) << " valid " << validInput;
++	for (unsigned int i = 0; i < outputs.size(); i++) {
++		FrameBuffer *output = outputs[i];
++		if (!output)
++			continue;
++		auto &metadata = output->_d()->metadata();
++		metadata.status = FrameMetadata::FrameError;
++		metadata.sequence = input->metadata().sequence;
++		metadata.timestamp = input->metadata().timestamp;
++		auto *dst = map(output, true);
++		LOG(Debayer, Debug) << "Output " << i << " mapped "
++			<< (dst && !dst->planes().empty() ? dst->planes()[0].size() : 0);
++		if (!validInput || !dst || dst->planes().empty() || i >= outputs_.size())
++			continue;
++		auto &state = outputs_[i];
++		const auto &cfg = state.config;
++		if (dst->planes()[0].size() < cfg.stride * cfg.size.height)
++			continue;
++		const uint8_t *y = in->planes()[0].data() + state.crop.y * input_.stride + state.crop.x;
++		const uint8_t *uvBase = in->planes().size() > 1 ? in->planes()[1].data() :
++			in->planes()[0].data() + ySize;
++		const uint8_t *uv = uvBase + (state.crop.y / 2) * input_.stride + state.crop.x;
++		int stride = input_.stride;
++		if (state.crop.size() != cfg.size) {
++			if (libyuv::NV12Scale(y, stride, uv, stride,
++				state.crop.width, state.crop.height,
++				state.scaled.data(), cfg.size.width,
++				state.scaled.data() + cfg.size.width * cfg.size.height, cfg.size.width,
++				cfg.size.width, cfg.size.height, libyuv::kFilterBilinear))
++				continue;
++			y = state.scaled.data();
++			uv = y + cfg.size.width * cfg.size.height;
++			stride = cfg.size.width;
++		}
++		bool swap = cfg.pixelFormat == formats::BGR888 ||
++			cfg.pixelFormat == formats::XBGR8888 || cfg.pixelFormat == formats::ABGR8888;
++		bool rgb24 = cfg.pixelFormat == formats::RGB888 || cfg.pixelFormat == formats::BGR888;
++		auto convert = rgb24 ? (swap ? libyuv::NV21ToRGB24Matrix : libyuv::NV12ToRGB24Matrix) :
++			(swap ? libyuv::NV21ToARGBMatrix : libyuv::NV12ToARGBMatrix);
++		const auto *matrix = swap ? &libyuv::kYvuJPEGConstants : &libyuv::kYuvJPEGConstants;
++		int ret = convert(y, stride, uv, stride, dst->planes()[0].data(), cfg.stride,
++				  matrix, cfg.size.width, cfg.size.height);
++		LOG(Debayer, Debug) << "Conversion " << ret << " stride " << cfg.stride;
++		if (!ret) {
++			metadata.status = input->metadata().status;
++			metadata.planes()[0].bytesused = cfg.stride * cfg.size.height;
++		}
++	}
++	if (validInput) {
++		stats_->processFrame(frame, 0, *in);
++	} else {
++		stats_->startFrame(frame);
++		stats_->finishFrame(frame, 0);
++	}
++	if (!(frame % SwStatsCpu::kStatPerNumFrames))
++		gainsReady.emit(params.gains.r(), params.gains.b());
++	syncers.clear();
++	for (FrameBuffer *output : outputs)
++		if (output)
++			outputBufferReady.emit(output);
++	inputBufferReady.emit(input);
++}
++
++void Nv12Processor::stop()
++{
++	inputMaps_.clear();
++	outputMaps_.clear();
++}
++
++} /* namespace libcamera */
+diff --git a/src/libcamera/software_isp/nv12_processor.h b/src/libcamera/software_isp/nv12_processor.h
+new file mode 100644
+index 0000000..54a4a6d
+--- /dev/null
++++ b/src/libcamera/software_isp/nv12_processor.h
+@@ -0,0 +1,62 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++#pragma once
++
++#include <map>
++#include <memory>
++#include <sys/types.h>
++#include <vector>
++
++#include "debayer.h"
++#include "libcamera/internal/mapped_framebuffer.h"
++#include "libcamera/internal/software_isp/swstats_cpu.h"
++
++namespace libcamera {
++
++/*
++ * Postprocessing for hardware ISP output. This never consumes Bayer data or
++ * performs demosaic, white balance, gamma or color correction on the CPU.
++ * The existing IPA is reused for sensor 3A and request metadata only.
++ */
++class Nv12Processor : public Debayer
++{
++public:
++	Nv12Processor(std::unique_ptr<SwStatsCpu> stats, const CameraManager &cm);
++	~Nv12Processor() override = default;
++	int configure(const StreamConfiguration &input,
++		      const std::vector<std::reference_wrapper<const StreamConfiguration>> &outputs,
++		      bool ccmEnabled, bool lscEnabled) override;
++	std::vector<PixelFormat> formats(PixelFormat input) override;
++	std::tuple<unsigned int, unsigned int>
++	strideAndFrameSize(const PixelFormat &format, const Size &size) override;
++	void process(uint32_t frame, FrameBuffer *input, std::vector<FrameBuffer *> outputs,
++		     const DebayerParams &params) override;
++	SizeRange sizes(PixelFormat input, const Size &size) override;
++	const SharedFD &getStatsFD() override { return stats_->getStatsFD(); }
++	unsigned int frameSize(unsigned int output = 0) override;
++	void stop() override;
++	void setAppliedGains(double red, double blue)
++	{
++		stats_->setAppliedColourGains(red, blue);
++	}
++	Signal<double, double> gainsReady;
++
++private:
++	Size patternSize(PixelFormat) override { return Size(2, 2); }
++	struct Output {
++		StreamConfiguration config;
++		Rectangle crop;
++		std::vector<uint8_t> scaled;
++	};
++	struct Mapping {
++		dev_t dev;
++		ino_t ino;
++		std::unique_ptr<MappedFrameBuffer> map;
++	};
++	MappedFrameBuffer *map(FrameBuffer *buffer, bool write);
++	StreamConfiguration input_;
++	std::vector<Output> outputs_;
++	std::map<const FrameBuffer *, Mapping> inputMaps_, outputMaps_;
++	std::unique_ptr<SwStatsCpu> stats_;
++};
++
++} /* namespace libcamera */
+diff --git a/src/libcamera/software_isp/software_isp.cpp b/src/libcamera/software_isp/software_isp.cpp
+index 41c9c85..51f3648 100644
+--- a/src/libcamera/software_isp/software_isp.cpp
++++ b/src/libcamera/software_isp/software_isp.cpp
+@@ -30,6 +30,7 @@
+ #include "libcamera/internal/software_isp/debayer_params.h"
+ 
+ #include "debayer_cpu.h"
++#include "nv12_processor.h"
+ #if HAVE_DEBAYER_EGL
+ #include "debayer_egl.h"
+ #endif
+@@ -81,7 +82,7 @@ LOG_DEFINE_CATEGORY(SoftwareIsp)
+  * \param[out] ipaControls The IPA controls to update
+  */
+ SoftwareIsp::SoftwareIsp(PipelineHandler *pipe, const CameraSensor *sensor,
+-			 ControlInfoMap *ipaControls)
++			 ControlInfoMap *ipaControls, [[maybe_unused]] bool hardwareNv12)
+ 	: ispWorkerThread_("SWIspWorker"),
+ 	  dmaHeap_(DmaBufAllocator::DmaBufAllocatorFlag::CmaHeap |
+ 		   DmaBufAllocator::DmaBufAllocatorFlag::SystemHeap |
+@@ -107,6 +108,17 @@ SoftwareIsp::SoftwareIsp(PipelineHandler *pipe, const CameraSensor *sensor,
+ 	}
+ 	stats->statsReady.connect(this, &SoftwareIsp::statsReady);
+ 
++#ifdef HAVE_JOAN_ISP
++	if (hardwareNv12) {
++		auto nv12 = std::make_unique<Nv12Processor>(std::move(stats), cm);
++		nv12->gainsReady.connect(this, [this](double red, double blue) {
++			setIspGains.emit(red, blue);
++		});
++		nv12_ = nv12.get();
++		debayer_ = std::move(nv12);
++	} else
++#endif
++	{
+ #if HAVE_DEBAYER_EGL
+ 	const GlobalConfiguration &configuration = cm._d()->configuration();
+ 	std::optional<std::string> softISPMode = configuration.option<std::string>({ "software_isp", "mode" });
+@@ -134,6 +146,8 @@ SoftwareIsp::SoftwareIsp(PipelineHandler *pipe, const CameraSensor *sensor,
+ 	if (!debayer_)
+ 		debayer_ = std::make_unique<DebayerCpu>(std::move(stats), cm);
+ 
++	}
++
+ 	debayer_->inputBufferReady.connect(this, &SoftwareIsp::inputReady);
+ 	debayer_->outputBufferReady.connect(this, &SoftwareIsp::outputReady);
+ 
+@@ -183,6 +197,18 @@ SoftwareIsp::SoftwareIsp(PipelineHandler *pipe, const CameraSensor *sensor,
+ 	debayer_->moveToThread(&ispWorkerThread_);
+ }
+ 
++void SoftwareIsp::setHardwareColourGains(double red, double blue)
++{
++#ifdef HAVE_JOAN_ISP
++	if (nv12_)
++		nv12_->invokeMethod(&Nv12Processor::setAppliedGains,
++				    ConnectionTypeQueued, red, blue);
++#else
++	(void)red;
++	(void)blue;
++#endif
++}
++
+ SoftwareIsp::~SoftwareIsp()
+ {
+ 	/* make sure to destroy the DebayerCpu before the ispWorkerThread_ is gone */
+diff --git a/src/libcamera/software_isp/swstats_cpu.cpp b/src/libcamera/software_isp/swstats_cpu.cpp
+index 7fb77ce..9d1a2f1 100644
+--- a/src/libcamera/software_isp/swstats_cpu.cpp
++++ b/src/libcamera/software_isp/swstats_cpu.cpp
+@@ -11,8 +11,11 @@
+ 
+ #include "libcamera/internal/software_isp/swstats_cpu.h"
+ 
++#include <algorithm>
++
+ #include <libcamera/base/log.h>
+ 
++#include <libcamera/formats.h>
+ #include <libcamera/stream.h>
+ 
+ #include "libcamera/internal/bayer_format.h"
+@@ -469,6 +472,19 @@ int SwStatsCpu::configure(const StreamConfiguration &inputCfg, unsigned int stat
+ {
+ 	stride_ = inputCfg.stride;
+ 	stats_.resize(statsBufferCount);
++	if (inputCfg.pixelFormat == formats::NV12) {
++		inputHeight_ = inputCfg.size.height;
++		patternSize_ = Size(2, 2);
++		xShift_ = 0;
++		ySkipMask_ = 0;
++		sumShift_ = 0;
++		swapLines_ = false;
++		stats0_ = nullptr;
++		stats2_ = nullptr;
++		processFrame_ = &SwStatsCpu::processNv12Frame;
++		return 0;
++	}
++
+ 
+ 	BayerFormat bayerFormat =
+ 		BayerFormat::fromPixelFormat(inputCfg.pixelFormat);
+@@ -572,6 +588,31 @@ void SwStatsCpu::setWindow(const Rectangle &window)
+ 	window_.height &= ~(patternSize_.height - 1);
+ }
+ 
++/* PIX already demosaiced the image. Sample YUV only for software 3A. */
++void SwStatsCpu::processNv12Frame(MappedFrameBuffer &in)
++{
++	size_t ySize = stride_ * inputHeight_;
++	if (in.planes().empty() || in.planes()[0].size() < ySize ||
++	    (in.planes().size() > 1 ? in.planes()[1].size() < ySize / 2 :
++	     in.planes()[0].size() < ySize * 3 / 2))
++		return;
++
++	const uint8_t *luma = in.planes()[0].data();
++	const uint8_t *chroma = in.planes().size() > 1 ? in.planes()[1].data() : luma + ySize;
++	SwIspStats &stats = stats_[0];
++	for (unsigned int y = window_.y; y < window_.y + window_.height; y += 16) {
++		for (unsigned int x = window_.x; x < window_.x + window_.width; x += 16) {
++			int value = luma[y * stride_ + x];
++			int cb = chroma[(y / 2) * stride_ + (x & ~1)] - 128;
++			int cr = chroma[(y / 2) * stride_ + (x & ~1) + 1] - 128;
++			stats.sum_.r() += std::clamp(value + (359 * cr) / 256, 0, 255) / appliedRed_;
++			stats.sum_.g() += std::clamp(value - (88 * cb + 183 * cr) / 256, 0, 255);
++			stats.sum_.b() += std::clamp(value + (454 * cb) / 256, 0, 255) / appliedBlue_;
++			stats.yHistogram[value / 4]++;
++		}
++	}
++}
++
+ void SwStatsCpu::processBayerFrame2(MappedFrameBuffer &in)
+ {
+ 	const uint8_t *src = in.planes()[0].data();

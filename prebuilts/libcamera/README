@@ -1,7 +1,17 @@
-Upstream libcamera (v0.7.2-205-gc17bf462, branch joan-android in ~/android/ref/libcamera-upstream:
-bionic and Android HAL fixes for joan) cross-built with NDK r30:
-  pipelines=simple ipas=softisp android=enabled android_platform=generic
-  prefix=/vendor libdir=lib64 libexecdir=bin sysconfdir=etc datadir=etc
-libjpeg-turbo 3.0.4, libexif 0.6.25 and libyuv are linked statically.
-Build recipe: ~/android/tools/camera-build (see lc-setup.log).
-camera.libcamera.so is libcamera-hal.so (the camera3 HAL module).
+libcamera joan-android at 1204a73eb436a4e395fca2198e479c411ee71491,
+with camera/libcamera-patches/0001..0004, rebuilt 2026-11-30 with NDK r30.
+See BUILD.json for dependency revisions and SHA256SUMS for the six binaries.
+
+Main IMX351: Spectra180 PIX -> NV12 -> direct NV12 or RGB conversion -> camera3.
+Wide/front retain RDI/SoftISP. The softisp IPA is reused for 3A and metadata;
+its filename does not imply CPU demosaic on the Spectra path.
+
+Build settings: pipelines=simple ipas=softisp android=enabled,
+android_platform=generic, prefix=/vendor, libdir=lib64, libexecdir=bin,
+sysconfdir=etc, datadir=etc. Static libc++, JPEG 2.1.5.1, libyuv and
+libexif 0.6.25; no external libc++_shared.so dependency.
+
+Reproducible native-only recipe: camera/libcamera-patches/rebuild.py.
+Always install/strip/re-sign and update the complete six-file bundle together.
+camera.libcamera.so is the installed libcamera-hal.so camera3 HAL module.
+No Soong full build is required to rebuild these files.

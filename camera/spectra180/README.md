@@ -1,0 +1,90 @@
+# Spectra180 hardware camera
+
+Tested on 2026-11-30: VFE0 PIX captures real color NV12, and the matching
+libcamera bundle drives Android Aperture preview, JPEG capture and 1080p
+video recording. The other two cameras keep their RDI/SoftISP path.
+See [the source/build notes](../libcamera-patches/README.md) for evidence,
+rebuild instructions and current resolution/image-quality limits.
+
+`JOAN_SPECTRA180_TEST` defaults to `color` in BoardConfig. `off` selects
+RDI/SoftISP fallback at boot; `mono` is the neutral-chroma hardware diagnostic.
+The kernel parameter controls topology and cannot change while bound.
+Android property `vendor.joan.camera.hw_isp=1` selects PIX for IMX351 when
+available. Changing that property requires restarting the camera provider.
+
+Read-only inspection with an already rooted ADB connection:
+
+```sh
+python3 device/lge/joan/camera/spectra180/test_capture.py --output /tmp/joan-isp-inspect
+```
+
+Standalone capture, with the matching kernel and V4L2 tools available:
+
+```sh
+python3 device/lge/joan/camera/spectra180/test_capture.py --capture --output /tmp/joan-isp-capture
+python3 device/lge/joan/camera/spectra180/test_capture.py --capture --test-pattern 2 --output /tmp/joan-isp-bars
+```
+
+The helper discovers the sensor-to-PIX route by entity names. It stops both
+camera services, saves formats, links, PIX selections and sensor controls,
+sets 2328x1744 RAW10 input / 2320x1744 NV12 output, and captures four frames
+with a 20-second timeout. It validates the exact output size, restores state
+and restarts services. Restore failures are errors. Never hardcode video or
+subdevice numbers: loading a new driver changes enumeration.
+
+Expected stride: 2320; one frame: 6,069,120 bytes; four: 24,276,480 bytes.
+Use negotiated video-format.txt as the authority. Check dmesg for CAMIF,
+overflow, violation and SMMU faults as well as inspecting the image itself.
+Diagnostic frame files remain under /data/local/tmp. No wipe/flash is done.
+
+The kernel document `docs/joan-spectra180-bringup.md` explains the critical
+CORE_CFG composite-update fix, per-WM DMA extents and register provenance.
+
+## Asynchronous byte-buffer recording benchmark
+
+`record_benchmark.cpp` isolates the camera completion callback from encoder
+backpressure. The callback only hands the completed request to a bounded
+(by the camera buffer pool) worker queue. Camera buffers stay mapped during
+the run; the worker copies into MediaCodec and returns each request only
+once its source pixels have been consumed. Visible pixels are copied once,
+and only codec padding is cleared. The input stride is queried once after
+the first input allocation. Output draining/muxing runs in another thread.
+This remains a CPU-copy benchmark, not a Surface/zero-copy implementation.
+
+It reports aggregate stage timing (mean, median, p95, maximum), encoder input
+timeouts, pending queue depth, physical capture-sequence gaps, completed
+frames, MP4 EOS and measured FPS from sensor timestamps. There is no
+per-frame logging. Native compilation with warnings treated as errors passes;
+device validation completed: the worker improved 720p throughput over the
+old synchronous harness, but Camera2 Surface recording is now the primary
+performance test. See the dated recording results in ../libcamera-patches/README.md.
+
+Build just this executable against an existing matching camera build/install:
+
+```sh
+python3 device/lge/joan/camera/spectra180/build_record_benchmark.py \
+  --ndk /path/to/android-ndk-r30 --android /path/to/lineage-24.0 \
+  --libcamera-source /path/to/patched/libcamera_joan \
+  --libcamera-build /path/to/libcamera-build/build \
+  --libcamera-install /path/to/libcamera-build/install/vendor \
+  --output /tmp/camera-record-async
+```
+
+No Soong, image packaging, flashing or phone access occurs in this build.
+Runtime requires the matched libcamera/IPA bundle, sensor/CAMSS modes and an
+already-available `c2.v4l2.avc.encoder`; the tool does not set these up.
+Stop the camera provider and cameraserver before native camera acquisition,
+and restore their previous states afterwards, including after timeout/errors.
+Run with system libraries before vendor libraries in LD_LIBRARY_PATH to
+avoid loading a vendor subset of libstagefright_foundation for framework media.
+Use an external hard timeout; the internal 30-second capture deadline cannot
+interrupt a stuck synchronous platform media call.
+
+Invocation: `camera-record-async WIDTH HEIGHT FPS FRAMES OUTPUT.mp4 [BUFFERS]`.
+The default pool is four buffers for comparison with the old synchronous
+test; a separate eight-buffer run checks whether queue depth is limiting.
+Use the non-verbose Codec2 daemon for every comparison. Compare the old
+synchronous helper against the new worker with the same modes, buffer count,
+bitrate, camera bundle and logging. Test 4K30, QHD60, 1080p120 and 720p240;
+inspect packet timestamps and decode the entire result. Do not infer an
+improvement until the A/B runs pass on device.

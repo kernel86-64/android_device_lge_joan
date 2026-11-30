@@ -1,0 +1,137 @@
+# joan libcamera source and rebuild
+
+The matching prebuilt bundle was rebuilt and tested on 2026-11-30. The main
+IMX351 uses Spectra180 / VFE48 PIX to produce NV12; the other two cameras
+retain RDI/SoftISP. CPU work on the main path is NV12 crop/scale, RGB output
+conversion when requested, sparse 3A statistics and JPEG encoding. Direct NV12
+output is supported; optional Venus integration remains under validation.
+Bayer demosaic and white balance run in the hardware ISP.
+
+Source: https://codeberg.org/scada/libcamera_joan.git, branch `joan-android`,
+base `1204a73eb436a4e395fca2198e479c411ee71491`.
+
+Clone that revision, then run `apply.sh /path/to/libcamera_joan`. It checks
+the entire dependent series in a private index before changing the checkout.
+Do not apply this series to AOSP's different `external/libcamera`.
+
+- `0001`: refresh sensor geometry/pixel rate/line length on every configure,
+  including the corresponding IPA IPC schema change.
+- `0002`: validate additional Android video resolutions and actual 24/30/60
+  FPS ranges. Default FPS cap remains 30; `LIBCAMERA_ANDROID_MAX_FPS=60/120/240` is
+  an environment opt-in at HAL startup, not a `setprop` setting. It does not
+  make unsupported sensor or encoder modes work.
+- `0003`: select the IMX351 PIX route with `vendor.joan.camera.hw_isp=1`
+  (or `LIBCAMERA_JOAN_ISP=1`); process hardware NV12 without CPU demosaic,
+  preserve per-frame IPA/request metadata and sensor AE, and apply IPA AWB
+  through the PIX RED_BALANCE/BLUE_BALANCE Q7 controls. Undo applied gains
+  in the sampled AWB statistics to avoid feedback resetting gains to unity.
+  Both contiguous and libcamera's logically split Y/UV mappings are handled.
+  A missing PIX entity falls back to the existing RDI path.
+
+- `0004`: full sensor-size PIX compose/crop, system-heap CPU output buffers,
+  direct NV12 with QCOM stride alignment, correct primary gralloc FD selection
+  and VBLANK controls for requested frame durations. Snapshot sensor controls
+  at capture, using direct readback without frame-start events, so requests
+  with skipped sensor frames cannot read an uninitialized delayed-control slot.
+
+## Rebuild only the native camera bundle
+
+Install Meson, Ninja, CMake, pkg-config, make and Python Jinja2/PyYAML/PLY.
+Put the Python environment's `bin` first in PATH: Meson invokes `python3`
+for generators. Use Android NDK r30, revision 30.0.16248370, Linux x86_64:
+https://developer.android.com/ndk/downloads/
+
+Download libexif 0.6.25 from its release:
+https://github.com/libexif/libexif/releases/tag/v0.6.25
+The script verifies SHA-256
+`62f74cf3bf673a6e24d2de68f6741643718541f83aca5947e76e3978c25dce83`.
+It builds static PIC JPEG/NEON and libyuv from the local AOSP sources,
+libexif from that archive, then the matched libcamera components. It does
+not invoke Soong, package Android images or access the phone.
+
+```sh
+python3 device/lge/joan/camera/libcamera-patches/rebuild.py \
+  --source /path/to/patched/libcamera_joan \
+  --android /path/to/lineage-24.0 \
+  --ndk /path/to/android-ndk-r30 \
+  --exif-tar /path/to/libexif-0.6.25.tar.xz \
+  --build /path/to/camera-build \
+  --output /path/to/new-camera-bundle --jobs 4
+```
+
+Inspect the resulting six files and SHA256SUMS before replacing the
+corresponding files under `prebuilts/libcamera`. Keep its sensor YAMLs and
+configuration.yaml. A normal Android build uses those prebuilts directly;
+it does not need the native rebuild script or NDK. Exact source revisions
+for the checked-in binaries are in `prebuilts/libcamera/BUILD.json`.
+
+Always replace libcamera.so, libcamera-base.so, the Android HAL,
+ipa_softisp.so plus its signature and softisp_ipa_proxy together. Meson
+**install** is required: copying uninstalled build libraries preserves a
+RUNPATH marker that makes IPA resource lookup incorrectly use build paths.
+The install step strips the binaries and signs the installed IPA afterwards.
+
+## Device evidence and limits
+
+Standalone test-module color capture: four complete 2320x1744 NV12 frames,
+24,276,480 bytes. Matching libcamera path: 60 successful 1280x720 RGB frames
+at about 30 sensor FPS, with request metadata. Android Aperture: live main
+camera preview, saved JPEGs and a playable 1920x1080 H.264/AAC MP4. One
+7.69-second recording contained 198 video frames (about 25.8 FPS average);
+this is not a validated sustained 1080p30 encoder throughput claim.
+
+The PIX input now accepts full 4656x3492. Short 60-frame native NV12
+capture tests passed at 3840x2160 ~30.18 FPS, 2560x1440 ~60.01 FPS,
+1920x1080 ~120.63 FPS and 1280x720 ~240.11 FPS. QHD60 and 720p240
+use optional narrower native sensor crops (`imx351.qhd60=1`, `imx351.hd240=1`,
+with `imx351.video_fps=240`). These are not yet advertised Android high-speed
+recording modes. Requested 1080p24/30/60 frame intervals were also tested.
+
+Gamma is still linear and full black-level/CCM/lens-shading/stock tuning are
+unfinished. Sensor AE and hardware AWB are present; image quality and AF
+still need further validation. PIX/RDI cannot stream together on VFE0.
+
+The phone test used a replacement CAMSS module against installed #43 and
+RAM-only userspace overlays. The next image builds the same kernel changes
+normally, selects color PIX by default and includes this prebuilt bundle.
+`JOAN_SPECTRA180_TEST=off` disables PIX at boot for RDI/SoftISP fallback.
+No userdata or credential data was changed.
+
+## Experimental sensor mode build flags
+
+Normal builds retain the sensor's default modes. For the tested high-FPS
+sensor set, export `JOAN_CAMERA_VIDEO_FPS=240`, `JOAN_CAMERA_QHD60=true`
+and `JOAN_CAMERA_HD240=true` before the normal Android build. QHD60 and
+720p240 use narrower crops. `JOAN_CAMERA_FULL_FOV60=true` additionally
+selects experimental full-field 2328x1744/60; exact-width capture now passes on device; measured delivery is about
+51-53 FPS with 60-FPS sensor timing.
+These flags do not enable Android constrained high-speed sessions or the
+optional Venus service automatically. The current Android FPS cap is still
+30, with `LIBCAMERA_ANDROID_MAX_FPS=60/120/240` as an explicit HAL startup opt-in.
+
+## Recording follow-up, 2026-11-30
+
+Exact 2328x1744 full-field NV12 capture now passes on device, with about
+51-53 delivered FPS in the native 60-frame test. The requested sensor timing
+is 60 FPS; this is not a measured sustained 60-FPS recording result.
+
+Camera2 Surface input to Venus works in a RAM-only diagnostic service.
+QHD60 produced a fully decoded MP4 at about 59.2 FPS. A short 720p240 run
+reached about 220.8 FPS with a fully decoded MP4; subsequent runs were
+slower (about 154-202 FPS). Stable 240-FPS recording is not established.
+An earlier 1080p120 attempt ended in a spontaneous reboot before the file
+was safely saved. Newer MMAP-path 4K30 and 4:3 recordings still need testing.
+
+Codec2 patches keep the client frame rate fixed when explicitly requested,
+synchronize DMA bitstream reads and optionally use a permanent V4L2 MMAP
+output ring with small CPU-owned compressed packets. Earlier fast clips
+with incoherent DMA output were corrupt and are not validation evidence.
+The MSM8998 kernel votes the existing 533-MHz OPP for high encoding loads.
+An opt-in LIBCAMERA_JOAN_PROFILE=1 aggregate profile attributes about 4 ms
+per 720p frame to NV12 mapping, synchronization, copying and statistics.
+Direct ISP capture into Surface buffers is the next experiment, not yet
+implemented. No constrained high-speed sessions/batching are advertised.
+
+Spontaneous resets remain unresolved; the latest resets have no captured
+panic/pstore identifying their cause. The production vendor Codec2 service
+still needs validation; the debug composite service is not shipped.

@@ -18,6 +18,11 @@ PRODUCT_USE_DYNAMIC_PARTITIONS := true
 
 PRODUCT_SOONG_NAMESPACES += $(LOCAL_PATH)
 
+# Standalone V4L2 diagnostics for explicit Spectra test images only.
+ifneq ($(strip $(JOAN_SPECTRA180_TEST)),)
+PRODUCT_PACKAGES += media-ctl v4l2-ctl
+endif
+
 # aconfig flag overrides for the cp2a release (QS flashlight strength slider)
 PRODUCT_RELEASE_CONFIG_MAPS += $(LOCAL_PATH)/release/release_config_map.textproto
 
@@ -347,8 +352,8 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.nfc.hcef.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.nfc.hcef.xml \
     frameworks/native/data/etc/com.android.nfc_extras.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/com.android.nfc_extras.xml
 
-# Camera: upstream libcamera (simple pipeline + software ISP on CAMSS) as a
-# camera3 HAL module behind Lineage's AIDL provider; see prebuilts/libcamera.
+# Camera: Spectra180 NV12 on IMX351, RDI/SoftISP on the other sensors.
+# camera3 HAL behind Lineage's AIDL provider; see camera/libcamera-patches.
 PRODUCT_PACKAGES += \
     android.hardware.camera.provider-service.lineage \
     camera.joan
@@ -367,7 +372,9 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/prebuilts/libcamera/etc/libcamera/configuration.yaml:$(TARGET_COPY_OUT_VENDOR)/etc/libcamera/configuration.yaml \
     frameworks/native/data/etc/android.hardware.camera.front.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.camera.front.xml \
     $(LOCAL_PATH)/configs/permissions/android.hardware.camera.flash-joan.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.camera.flash-joan.xml
-PRODUCT_VENDOR_PROPERTIES += ro.hardware.camera=joan
+PRODUCT_VENDOR_PROPERTIES += \
+    ro.hardware.camera=joan \
+    vendor.joan.camera.hw_isp=1
 
 # Power HAL: mainline DRM has no display idle_state node, so every touch
 # held the INTERACTION boost (big >= 1344 MHz) for 1.4-5.65 s. Keep the
