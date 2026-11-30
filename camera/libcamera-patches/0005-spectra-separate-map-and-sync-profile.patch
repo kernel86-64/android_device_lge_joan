@@ -1,0 +1,55 @@
+diff --git a/src/libcamera/software_isp/nv12_processor.cpp b/src/libcamera/software_isp/nv12_processor.cpp
+index 3e6c330..d6b743b 100644
+--- a/src/libcamera/software_isp/nv12_processor.cpp
++++ b/src/libcamera/software_isp/nv12_processor.cpp
+@@ -140,6 +140,8 @@ void Nv12Processor::process(uint32_t frame, FrameBuffer *input,
+ 	};
+ 	std::vector<DmaSyncer> syncers;
+ 	auto *in = map(input, false);
++	if (profile_)
++		profileNsec_[7] += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - mark).count();
+ 	if (in)
+ 		for (const SharedFD &fd : inputMaps_.at(input).syncFds)
+ 			syncers.emplace_back(fd, DmaSyncer::SyncType::Read);
+@@ -159,10 +161,16 @@ void Nv12Processor::process(uint32_t frame, FrameBuffer *input,
+ 		metadata.status = FrameMetadata::FrameError;
+ 		metadata.sequence = input->metadata().sequence;
+ 		metadata.timestamp = input->metadata().timestamp;
++		auto mapStart = profile_ ? Clock::now() : Clock::time_point{};
+ 		auto *dst = map(output, true);
++		auto syncStart = profile_ ? Clock::now() : Clock::time_point{};
++		if (profile_)
++			profileNsec_[5] += std::chrono::duration_cast<std::chrono::nanoseconds>(syncStart - mapStart).count();
+ 		if (dst)
+ 			for (const SharedFD &fd : outputMaps_.at(output).syncFds)
+ 				syncers.emplace_back(fd, DmaSyncer::SyncType::Write);
++		if (profile_)
++			profileNsec_[6] += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - syncStart).count();
+ 		LOG(Debayer, Debug) << "Output " << i << " mapped "
+ 			<< (dst && !dst->planes().empty() ? dst->planes()[0].size() : 0);
+ 		if (!validInput || !dst || dst->planes().empty() || i >= outputs_.size())
+@@ -250,7 +258,10 @@ void Nv12Processor::stop()
+ 			<< " outputs-map-sync-convert=" << profileNsec_[1] / (profileFrames_ * 1000.0)
+ 			<< " stats=" << profileNsec_[2] / (profileFrames_ * 1000.0)
+ 			<< " sync-end=" << profileNsec_[3] / (profileFrames_ * 1000.0)
+-			<< " signals=" << profileNsec_[4] / (profileFrames_ * 1000.0);
++			<< " signals=" << profileNsec_[4] / (profileFrames_ * 1000.0)
++			<< " input-map=" << profileNsec_[7] / (profileFrames_ * 1000.0)
++			<< " output-map=" << profileNsec_[5] / (profileFrames_ * 1000.0)
++			<< " output-sync-start=" << profileNsec_[6] / (profileFrames_ * 1000.0);
+ 		profileFrames_ = 0;
+ 		profileNsec_.fill(0);
+ 	}
+diff --git a/src/libcamera/software_isp/nv12_processor.h b/src/libcamera/software_isp/nv12_processor.h
+index 48db5f1..6bf0377 100644
+--- a/src/libcamera/software_isp/nv12_processor.h
++++ b/src/libcamera/software_isp/nv12_processor.h
+@@ -61,7 +61,7 @@ private:
+ 	std::unique_ptr<SwStatsCpu> stats_;
+ 	bool profile_ = false;
+ 	uint64_t profileFrames_ = 0;
+-	std::array<uint64_t, 5> profileNsec_{};
++	std::array<uint64_t, 8> profileNsec_{};
+ };
+ 
+ } /* namespace libcamera */

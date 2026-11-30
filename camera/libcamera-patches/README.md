@@ -135,3 +135,10 @@ implemented. No constrained high-speed sessions/batching are advertised.
 Spontaneous resets remain unresolved; the latest resets have no captured
 panic/pstore identifying their cause. The production vendor Codec2 service
 still needs validation; the debug composite service is not shipped.
+
+0005 splits opt-in NV12 profiling into input/output mapping and output
+DMA sync start. A six-second Camera2 Surface run returned 1094 encoded frames
+with EOS and a strictly decoded MP4 (~179 FPS capture). Average output map
+was ~311 us, output sync start ~6 us, and combined output processing ~2122 us.
+Mapping/copying remains significant; the benchmark does not establish 240 FPS.
+Profiling is disabled unless LIBCAMERA_JOAN_PROFILE is set in the HAL environment.
