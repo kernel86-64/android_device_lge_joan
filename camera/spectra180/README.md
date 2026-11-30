@@ -27,12 +27,13 @@ python3 device/lge/joan/camera/spectra180/test_capture.py --capture --test-patte
 
 The helper discovers the sensor-to-PIX route by entity names. It stops both
 camera services, saves formats, links, PIX selections and sensor controls,
-sets 2328x1744 RAW10 input / 2320x1744 NV12 output, and captures four frames
+sets 2328x1744 RAW10 input / NV12 output, and captures four frames
 with a 20-second timeout. It validates the exact output size, restores state
 and restarts services. Restore failures are errors. Never hardcode video or
 subdevice numbers: loading a new driver changes enumeration.
 
-Expected stride: 2320; one frame: 6,069,120 bytes; four: 24,276,480 bytes.
+With the current exact-width PIX driver, expected dimensions are 2328x1744,
+stride 2336; one frame is 6,110,976 bytes and four are 24,443,904 bytes.
 Use negotiated video-format.txt as the authority. Check dmesg for CAMIF,
 overflow, violation and SMMU faults as well as inspecting the image itself.
 Diagnostic frame files remain under /data/local/tmp. No wipe/flash is done.
@@ -125,3 +126,15 @@ duration is limited to 20 seconds; use an external hard timeout too, since
 platform shutdown can block. Camera ID 0 must be the intended main sensor.
 The binary requires existing libbinder_ndk at build time and uses system
 media/Camera2 libraries at runtime. No Soong or image build is invoked.
+
+`--pixel-format NM12` tests independent NV12M memory planes; default NV12
+retains contiguous capture. The helper validates the accepted fourcc and
+plane count, then sums every plane's negotiated sizeimage when checking
+file length. NV12M and contiguous NV12 test bars matched all 6,090,048
+visible Y/UV bytes of the first frame; row padding is excluded from that
+comparison. Four frames of each format completed without restore errors.
+NV12M alone does not implement capture into padded Android Surface buffers.
+
+After the NV12M kernel change, the unchanged Android NV12 Surface path
+recorded QHD60 at ~59.76 FPS capture with EOS, a fully decoded MP4 and
+strictly increasing PTS. See nv12m-results-20261130.json.

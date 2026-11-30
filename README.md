@@ -367,7 +367,11 @@ QHD60 produced a fully decoded MP4 at about 59.2 FPS. A short 720p240 run
 reached about 220.8 FPS with a fully decoded MP4; subsequent runs were
 slower (about 154-202 FPS). Stable 240-FPS recording is not established.
 An earlier 1080p120 attempt ended in a spontaneous reboot before the file
-was safely saved. Newer MMAP-path 4K30 and 4:3 recordings still need testing.
+was safely saved. Later MMAP tests completed all four sizes with fully decoded MP4s:
+4K capture ~31.08, 1080p ~114.65, 2328x1744 ~59.25, QHD ~59.27 FPS.
+These are short capture-rate measurements; whole-track rates include startup/drain.
+The HAL now applies requested AE FPS ranges: middle packet rates verified
+at 1080p24/30/60 and 4K30 were 24/30/60/29.99 FPS.
 
 Codec2 patches keep the client frame rate fixed when explicitly requested,
 synchronize DMA bitstream reads and optionally use a permanent V4L2 MMAP

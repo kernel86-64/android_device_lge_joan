@@ -17,7 +17,7 @@ Do not apply this series to AOSP's different `external/libcamera`.
 - `0001`: refresh sensor geometry/pixel rate/line length on every configure,
   including the corresponding IPA IPC schema change.
 - `0002`: validate additional Android video resolutions and actual 24/30/60
-  FPS ranges. Default FPS cap remains 30; `LIBCAMERA_ANDROID_MAX_FPS=60/120/240` is
+  FPS ranges. Default FPS cap remains 30; `LIBCAMERA_ANDROID_MAX_FPS=60` (also accepts 120 or 240) is
   an environment opt-in at HAL startup, not a `setprop` setting. It does not
   make unsupported sensor or encoder modes work.
 - `0003`: select the IMX351 PIX route with `vendor.joan.camera.hw_isp=1`
@@ -107,7 +107,7 @@ selects experimental full-field 2328x1744/60; exact-width capture now passes on 
 51-53 FPS with 60-FPS sensor timing.
 These flags do not enable Android constrained high-speed sessions or the
 optional Venus service automatically. The current Android FPS cap is still
-30, with `LIBCAMERA_ANDROID_MAX_FPS=60/120/240` as an explicit HAL startup opt-in.
+30, with `LIBCAMERA_ANDROID_MAX_FPS=60` (also accepts 120 or 240) as an explicit HAL startup opt-in.
 
 ## Recording follow-up, 2026-11-30
 
@@ -120,7 +120,11 @@ QHD60 produced a fully decoded MP4 at about 59.2 FPS. A short 720p240 run
 reached about 220.8 FPS with a fully decoded MP4; subsequent runs were
 slower (about 154-202 FPS). Stable 240-FPS recording is not established.
 An earlier 1080p120 attempt ended in a spontaneous reboot before the file
-was safely saved. Newer MMAP-path 4K30 and 4:3 recordings still need testing.
+was safely saved. Later MMAP tests completed all four sizes with fully decoded MP4s:
+4K capture ~31.08, 1080p ~114.65, 2328x1744 ~59.25, QHD ~59.27 FPS.
+These are short capture-rate measurements; whole-track rates include startup/drain.
+The HAL now applies requested AE FPS ranges: middle packet rates verified
+at 1080p24/30/60 and 4K30 were 24/30/60/29.99 FPS.
 
 Codec2 patches keep the client frame rate fixed when explicitly requested,
 synchronize DMA bitstream reads and optionally use a permanent V4L2 MMAP

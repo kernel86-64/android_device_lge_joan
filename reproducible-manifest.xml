@@ -1254,7 +1254,7 @@
   </project>
   <project path="device/lge/joan" name="kernel86-64/android_device_lge_joan" remote="github" revision="d8b521d73ca67c439ed2133fcea0d633a378a9d9" upstream="lineage-24.0" />
   <project path="vendor/lge/joan" name="kernel86-64/proprietary_vendor_lge_joan" remote="github" revision="5a280e4b483e20eec57a94342bea16b08403a723" upstream="lineage-24.0" />
-  <project path="kernel/lge/joan-7.3" name="kernel86-64/android_kernel_lge_joan" remote="github" revision="17df65f07eacfec0ba9892e4cf7bee0bb3f4696e" upstream="port-7.3-android" />
+  <project path="kernel/lge/joan-7.3" name="kernel86-64/android_kernel_lge_joan" remote="github" revision="8077577ac2aab4b17914805affd01aca666a0856" upstream="port-7.3-android" />
   <project path="device/lge/joan/modules/ion_legacy" name="kernel86-64/ion_legacy" remote="github" revision="a8cade0b419b83bfa1e46e38c21ca68e33c70875" upstream="main" />
   <project path="device/lge/joan/modules/kgsl_joan" name="kernel86-64/kgsl_joan" remote="github" revision="62a4f88fbfc1917ee02b09d2099a767c2f2dd863" upstream="joan-7.3" />
   <project path="prebuilts/misc" name="platform/prebuilts/misc" remote="aosp" revision="be7c3a630b5dc5eb3260035d77a81b2f322754f8" />

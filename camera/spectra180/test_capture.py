@@ -71,13 +71,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--capture", action="store_true",
                         help="stop cameraserver temporarily and capture; inspection is the default")
+    parser.add_argument("--pixel-format", choices=("NV12", "NM12"), default="NV12",
+                        help="NV12 contiguous memory or NM12 independent Y/UV planes")
     parser.add_argument("--test-pattern", type=int, choices=range(5),
                         help="temporarily select the IMX351 hardware test-pattern menu value")
     parser.add_argument("--output", type=Path,
                         default=Path("spectra180-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S")))
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
-    summary = {}
+    summary = {"pixel_format": args.pixel_format}
     module_link = shell("readlink", "-f", "/sys/bus/platform/devices/ca00020.camss/driver/module", check=False)
     module_name = Path(module_link.stdout.strip()).name or "qcom_camss"
     if module_name not in ("qcom_camss", "qcom_camss_isp_test"):
@@ -194,11 +196,17 @@ def main():
         shell("media-ctl", "-d", media, "-V", ", ".join(specs))
         if args.test_pattern is not None:
             shell("v4l2-ctl", "-d", entities[sensor], f"--set-ctrl=test_pattern={args.test_pattern}")
-        # VFE line-based output is a multiple of 16: 2328 -> 2320 pixels.
+        # Read back negotiated dimensions/strides instead of assuming crop alignment.
         shell("v4l2-ctl", "-d", video,
-              "--set-fmt-video=width=2320,height=1744,pixelformat=NV12")
+              f"--set-fmt-video=width=2328,height=1744,pixelformat={args.pixel_format}")
         result = shell("v4l2-ctl", "-d", video, "--get-fmt-video")
         (args.output / "video-format.txt").write_text(result.stdout)
+        actual_format = re.search(r"Pixel Format\s*:\s*'([^']+)'", result.stdout)
+        planes = re.search(r"Number of planes\s*:\s*(\d+)", result.stdout)
+        expected_planes = 2 if args.pixel_format == "NM12" else 1
+        if (not actual_format or actual_format[1] != args.pixel_format or
+                not planes or int(planes[1]) != expected_planes):
+            raise RuntimeError("Driver did not accept the requested pixel format/plane count")
         result = shell("timeout", "20", "v4l2-ctl", "-d", video, "--stream-mmap=4",
                        "--stream-count=4", "--stream-to=" + remote,
                        timeout=25, check=False)
@@ -207,11 +215,13 @@ def main():
         if result.returncode:
             raise RuntimeError("Capture failed; inspect capture.txt and dmesg-after.txt")
         adb("pull", remote, str(args.output / "frames.nv12"), timeout=30)
-        match = re.search(r"Size Image\s*:\s*(\d+)", (args.output / "video-format.txt").read_text())
-        if not match:
+        plane_sizes = re.findall(r"Size Image\s*:\s*(\d+)",
+                                 (args.output / "video-format.txt").read_text())
+        if not plane_sizes:
             raise RuntimeError("Could not determine negotiated frame size")
         summary["captured_bytes"] = (args.output / "frames.nv12").stat().st_size
-        summary["expected_bytes"] = 4 * int(match[1])
+        summary["plane_sizes"] = [int(value) for value in plane_sizes]
+        summary["expected_bytes"] = 4 * sum(summary["plane_sizes"])
         if summary["captured_bytes"] != summary["expected_bytes"]:
             raise RuntimeError(f"Incomplete capture: {summary['captured_bytes']} bytes, "
                                f"expected {summary['expected_bytes']}; v4l2-ctl may return 0 on timeout")
