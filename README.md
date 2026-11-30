@@ -448,8 +448,16 @@ CameraController.videoCaptureTargetFrameRate as well as Camera2 AE. Auto
 resets the recorder target to CameraX's unspecified [0,0] range. The setter
 is skipped when unchanged to avoid recreating VideoCapture unnecessarily.
 The API was checked in the bundled CameraX 1.7.0-rc01 AAR, and the patch
-series reproduces the local source from its pinned base. Compilation and
-on-device testing of this app change are pending: only a Ninja dry run
-was performed, which proposed 9342 dependency steps for the APK. No actual
-Aperture build was started. The updated QHD/UHD frame-rate menu resource
-overlay also still needs rebuilding and installation on the test phone.
+series reproduces the local source from its pinned base.
+
+On 2026-12-01, an incremental SISO build of only the Aperture APK and its
+auto-generated vendor RRO, including their required dependencies, completed
+successfully. Kotlin compilation and R8 passed; disassembly of the compiled
+CameraActivity confirms the recorder FPS getter/setter calls. Both APKs passed
+ZIP integrity, 16 KiB zipalign and signature verification, with the same
+certificate as the previous locally built APKs. The compiled RRO contains
+QHD `60|-120` and UHD `-60|-120` filters. Source hashes remained unchanged
+during the build. APK hashes and validation results are recorded in
+[camera/spectra180/aperture-build-results-20261201.json](camera/spectra180/aperture-build-results-20261201.json).
+Installation and recording validation on the phone remain pending; successful
+compilation does not establish sustained 1440p60 in Aperture.

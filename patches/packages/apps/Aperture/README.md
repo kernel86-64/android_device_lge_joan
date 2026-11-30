@@ -23,3 +23,13 @@ dependency tracking. Build just Aperture and its auto-generated vendor RRO;
 do not switch the output to standalone Ninja or assemble partition images
 from these APKs. Installable APKs are generated build artifacts, not sources
 that need publishing in another repository.
+
+
+Validation on 2026-12-01: an incremental SISO APK/RRO build passed, including
+Kotlin compilation and R8. Compiled CameraActivity bytecode contains both
+recorder target FPS API calls. Both generated APKs passed integrity,
+zipalign and signature checks; the compiled RRO contains the expected QHD
+and UHD frame-rate filters. Installation and actual recording tests are
+pending a connection to the phone. Detailed results and artifact SHA-256
+hashes are in `camera/spectra180/aperture-build-results-20261201.json` in
+the device tree.
