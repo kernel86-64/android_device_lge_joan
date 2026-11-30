@@ -153,3 +153,16 @@ when a diagnostic consumer closed its Binder dump FD early, causing CameraX
 to see zero cameras and Aperture to crash. Capture full dumps to a file;
 inspect/truncate the saved file on the host. This is a diagnostic launcher,
 not a replacement for the production init service.
+
+## Native QHD ROI image correction
+
+Real-scene inspection found strong row artifacts in the experimental native
+2560x1440 sensor ROI at (1048,1026), through both hardware and software ISP.
+Sensor test bars alone did not reveal the problem. Changing the ROI to
+(1048,1024), preserving its dimensions, removed those regular stripes.
+A Camera2 Surface QHD60 run then returned 237 encoded frames/EOS with no
+camera/mux errors, ~60.016 FPS capture and a fully decoded MP4. Inspecting
+real image content is required alongside frame counts/codec syntax checks.
+This native ROI narrows field of view; the planned wide-field alternative
+uses 2328x1312 sensor pixels resampled to 2560x1440, not native QHD detail.
+Color/black-level calibration and AF remain unfinished.
