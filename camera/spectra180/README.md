@@ -138,3 +138,18 @@ NV12M alone does not implement capture into padded Android Surface buffers.
 After the NV12M kernel change, the unchanged Android NV12 Surface path
 recorded QHD60 at ~59.76 FPS capture with EOS, a fully decoded MP4 and
 strictly increasing PTS. See nv12m-results-20261130.json.
+
+## Manual provider diagnostics
+
+`start_debug_provider.sh` runs on a rooted device with an already installed
+matching camera bundle/modules. It replaces the existing provider, applies
+camera-daemon/top-app task groups and starts cameraserver. Run it explicitly
+under nohup with stdout/stderr redirected to a file. The default FPS cap is
+30; the operator may export LIBCAMERA_ANDROID_MAX_FPS=60/120/240 separately.
+No file installation, persistent property, flash or userdata change is made.
+
+The script ignores SIGPIPE before exec. A manual provider previously died
+when a diagnostic consumer closed its Binder dump FD early, causing CameraX
+to see zero cameras and Aperture to crash. Capture full dumps to a file;
+inspect/truncate the saved file on the host. This is a diagnostic launcher,
+not a replacement for the production init service.
