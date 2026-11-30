@@ -88,3 +88,16 @@ synchronous helper against the new worker with the same modes, buffer count,
 bitrate, camera bundle and logging. Test 4K30, QHD60, 1080p120 and 720p240;
 inspect packet timestamps and decode the entire result. Do not infer an
 improvement until the A/B runs pass on device.
+
+## Camera2 Surface recording with mapping cache (2026-11-30)
+
+Four-second native Camera2 tests used actual encoder input Surfaces, the
+patched libcamera bundle and a RAM composite Codec2 service. All four MP4s
+fully decoded with ffmpeg -xerror; packet PTS increased strictly and EOS
+arrived without codec, camera or mux errors. Results are saved in
+recording-results-20261130.json. Measured capture rates were 4K ~31.08,
+1080p ~114.65, 2328x1744 ~59.25, and QHD ~59.27 FPS. Track averages include
+startup/drain and were ~29.0, ~99.7, ~59.3, ~59.7 FPS respectively. These
+short runs do not establish thermal stability or sustained 1080p120.
+Android FPS selection was found not to reach libcamera controls; these
+runs used the selected sensor mode's default timing, pending that HAL fix.
