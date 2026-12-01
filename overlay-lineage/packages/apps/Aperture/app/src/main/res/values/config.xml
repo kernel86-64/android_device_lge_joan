@@ -43,4 +43,6 @@
         <item>0</item> <item>uhd</item> <item>-60|-120</item>
         <item>1</item> <item>sd|hd</item> <item>30</item>
     </string-array>
+    <!-- Keep the extra preview stream inexpensive during HFR recording. -->
+    <bool name="config_limitHighFrameRateVideoPreview">true</bool>
 </resources>

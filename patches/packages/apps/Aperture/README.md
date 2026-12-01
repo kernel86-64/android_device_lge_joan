@@ -12,6 +12,11 @@ is not required. The camera frame-rate resource overlay is also tracked in
   target as well as Camera2 AE. Restore the unspecified [0,0] recorder range
   for auto; avoid setting an unchanged range, since the setter rebuilds
   VideoCapture. The API exists in the bundled CameraX 1.7.0-rc01 AAR.
+- `0003`: optional 1280x720 16:9 preview for fixed video rates of 60 FPS or
+  higher. Joan opts in through `config_limitHighFrameRateVideoPreview` in its
+  RRO; other modes restore the default preview selector. Device testing
+  confirmed a separate 1280x720 preview and 2560x1440 recording Surface;
+  the short QHD clip improved from ~30.44 to ~35.38 FPS, still below 60.
 
 The native wide-field QHD mode contains 2328-pixel source detail resampled
 to 2560x1440. This app patch does not change that image processing, guarantee

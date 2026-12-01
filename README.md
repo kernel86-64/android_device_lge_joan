@@ -474,3 +474,24 @@ fully without errors; AAC audio was present and timestamps increased strictly.
 This improves on the earlier ~15.84 FPS result but does not establish sustained
 1440p60 in Aperture. The additional 1600x1200 preview stream remains a candidate
 for further performance investigation, not a proven root cause.
+
+
+### Optional HD preview during high-frame-rate recording (2026-12-01)
+
+Aperture patch 0003 adds the opt-in resource
+`config_limitHighFrameRateVideoPreview`. Joan enables it in its existing RRO.
+For fixed video rates of 60 FPS or higher, CameraX prefers a 1280x720 16:9
+preview. Other modes restore CameraX's default preview selector. The cached
+selector avoids unnecessary Preview recreation. The recording resolution
+and the 2328-pixel source detail of wide QHD remain as described above.
+
+The native camera bundle was not changed for this app experiment. An
+incremental SISO APK/RRO build passed (153 steps, 132.20 seconds). The built
+app and RAM-bound RRO report the flag as true; CameraService confirms the
+1280x720 preview alongside the 2560x1440 recording Surface. A 406-frame
+H.264/AAC clip averaged about 35.38 FPS by video packet timestamps, with a
+30.02 FPS median interval and a 33.50 ms maximum gap. All timestamps increased
+and full strict decoding passed. This improves the preceding 30.44 FPS result,
+but **Aperture QHD60 is still not sustained 60 FPS**. A same-session native
+single-Surface retest reported ~52.11 FPS capture, 206 encoded frames and EOS.
+Further NV12 postprocessing and throughput investigation remains necessary.
