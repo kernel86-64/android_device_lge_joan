@@ -5,6 +5,6 @@
 grep -q zram0 /proc/swaps && exit 0
 Z=/sys/block/zram0
 [ "$(cat $Z/disksize)" = 0 ] || echo 1 > $Z/reset
-echo lz4 > $Z/comp_algorithm
-echo 3221225472 > $Z/disksize
+echo zstd > $Z/comp_algorithm
+echo 4294967296 > $Z/disksize
 mkswap /dev/block/zram0 && swapon /dev/block/zram0

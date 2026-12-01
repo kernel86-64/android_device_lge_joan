@@ -451,3 +451,13 @@ PRODUCT_SOONG_NAMESPACES += \
 
 # Device Quick Settings: mainline Quad DAC and stepped torch control.
 PRODUCT_PACKAGES += JoanDeviceParts
+
+# LMKD tuning for 4 GiB RAM + 4 GiB zstd ZRAM
+PRODUCT_VENDOR_PROPERTIES += \
+    ro.lmk.use_psi=true \
+    ro.lmk.psi_partial_stall_ms=70 \
+    ro.lmk.psi_complete_stall_ms=700 \
+    ro.lmk.thrashing_limit=100 \
+    ro.lmk.thrashing_limit_decay=25 \
+    ro.lmk.swap_free_low_percentage=10 \
+    ro.lmk.kill_heaviest_task=true
