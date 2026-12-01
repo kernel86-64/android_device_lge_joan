@@ -9,7 +9,7 @@
   <project path="device/lge/joan" name="kernel86-64/android_device_lge_joan"
            remote="github" revision="lineage-24.0" />
   <project path="vendor/lge/joan" name="kernel86-64/proprietary_vendor_lge_joan"
-           remote="github" revision="e1cd8a6738042960c3fc9b2c5da5b54b430c4a04" upstream="lineage-24.0" />
+           remote="github" revision="eaf82231ae1114c9619ff7960d3362120cf90af5" upstream="lineage-24.0" />
 
   <!-- Bring-up source revisions; Venus remains manual until validated. -->
   <project path="kernel/lge/joan-7.3" name="kernel86-64/android_kernel_lge_joan"
