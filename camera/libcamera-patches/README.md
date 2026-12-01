@@ -274,3 +274,19 @@ zero. Aperture QHD60 recording averaged 43.15 FPS, with increasing packet PTS
 and full strict decoding, still below sustained 60 FPS. See
 ../spectra180/photo-sync-results-20261201.json. Color/gamma and AF remain
 unfinished; these checks do not establish stock-quality image tuning.
+
+## Multithreaded NV12 scaling follow-up (0015, 2026-12-01)
+
+`0015` parallelizes `libyuv::NV12Scale` in `Nv12Processor` across up to 4
+threads (3 persistent worker threads + caller thread, lazily started and joined
+on `stop()`/`~Nv12Processor()`) by splitting frames (`>= 640x480`) into equal
+even-aligned horizontal bands with identical vertical scale ratios and whole UV
+rows (zero seams, keeping `kFilterBilinear`):
+- Wide QHD (`2328x1308 -> 2560x1440`, plus `1080p`/`720p` preview): 3 bands
+  (`436 -> 480/360/240` Y rows, `218 -> 240/180/120` UV rows).
+- Native `4K`, `1440p`, `1080p`, `720p`, `2328x1744`: 4 bands.
+- Also skips allocating the unused intermediate `state.scaled` buffer for
+  direct `formats::NV12` outputs.
+
+Rebuilt into `prebuilts/libcamera` with `rebuild.py`; on-device Aperture
+wide-QHD60 FPS re-measurement is pending once the test handset is charged.

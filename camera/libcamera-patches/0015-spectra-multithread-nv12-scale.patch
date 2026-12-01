@@ -1,0 +1,270 @@
+diff --git a/src/libcamera/software_isp/nv12_processor.cpp b/src/libcamera/software_isp/nv12_processor.cpp
+index 2372ea0..770cc37 100644
+--- a/src/libcamera/software_isp/nv12_processor.cpp
++++ b/src/libcamera/software_isp/nv12_processor.cpp
+@@ -39,6 +39,11 @@ Nv12Processor::Nv12Processor(std::unique_ptr<SwStatsCpu> stats, const CameraMana
+ #endif
+ }
+ 
++Nv12Processor::~Nv12Processor()
++{
++	stopWorkers();
++}
++
+ std::vector<PixelFormat> Nv12Processor::formats(PixelFormat input)
+ {
+ 	if (input != formats::NV12)
+@@ -103,7 +108,8 @@ int Nv12Processor::configure(const StreamConfiguration &input,
+ 		state.crop = Rectangle((input.size.width - crop.width) / 2 & ~1,
+ 				       (input.size.height - crop.height) / 2 & ~1,
+ 				       crop.width, crop.height);
+-		state.scaled.resize(config.size.width * config.size.height * 3 / 2);
++		if (config.pixelFormat != formats::NV12 && state.crop.size() != config.size)
++			state.scaled.resize(config.size.width * config.size.height * 3 / 2);
+ 		if (wideQhd_ && input.size == Size(2328, 1312) && config.size == Size(2560, 1440))
+ 			LOG(Debayer, Info) << "Wide QHD: sensor 2328x1312, crop "
+ 				<< state.crop << ", resampled to 2560x1440 (not native QHD)";
+@@ -174,6 +180,131 @@ void Nv12Processor::setInputBufferSynchronized(bool synchronized)
+ 		<< (inputAlreadySynchronized_ ? "V4L2 queue" : "explicit DMA sync");
+ }
+ 
++void Nv12Processor::ensureWorkers()
++{
++	if (!workers_.empty())
++		return;
++	workerStop_ = false;
++	workers_.reserve(kScaleWorkers);
++	for (unsigned int i = 0; i < kScaleWorkers; i++)
++		workers_.emplace_back(&Nv12Processor::workerLoop, this, i);
++}
++
++void Nv12Processor::stopWorkers()
++{
++	if (workers_.empty())
++		return;
++	{
++		std::lock_guard<std::mutex> lock(workerMutex_);
++		workerStop_ = true;
++	}
++	workerCv_.notify_all();
++	for (std::thread &worker : workers_)
++		if (worker.joinable())
++			worker.join();
++	workers_.clear();
++	workerStop_ = false;
++}
++
++void Nv12Processor::workerLoop(unsigned int index)
++{
++	uint64_t seen = 0;
++	for (;;) {
++		ScaleJob job;
++		{
++			std::unique_lock<std::mutex> lock(workerMutex_);
++			workerCv_.wait(lock, [&]() {
++				return workerStop_ || jobGeneration_ != seen;
++			});
++			if (workerStop_)
++				return;
++			seen = jobGeneration_;
++			if (index + 1 >= job_.bands)
++				continue;
++			job = job_;
++		}
++
++		unsigned int band = index + 1;
++		const uint8_t *sy = job.srcY + size_t(band) * job.srcBandHeight * job.srcStrideY;
++		const uint8_t *suv = job.srcUV + size_t(band) * (job.srcBandHeight / 2) * job.srcStrideUV;
++		uint8_t *dy = job.dstY + size_t(band) * job.dstBandHeight * job.dstStrideY;
++		uint8_t *duv = job.dstUV + size_t(band) * (job.dstBandHeight / 2) * job.dstStrideUV;
++
++		int ret = libyuv::NV12Scale(sy, job.srcStrideY, suv, job.srcStrideUV,
++					    job.srcWidth, job.srcBandHeight,
++					    dy, job.dstStrideY, duv, job.dstStrideUV,
++					    job.dstWidth, job.dstBandHeight,
++					    libyuv::kFilterBilinear);
++		if (ret)
++			jobError_.store(ret, std::memory_order_relaxed);
++
++		std::lock_guard<std::mutex> lock(workerMutex_);
++		if (--pendingWorkers_ == 0)
++			doneCv_.notify_one();
++	}
++}
++
++int Nv12Processor::scaleNv12(const uint8_t *srcY, int srcStrideY,
++			     const uint8_t *srcUV, int srcStrideUV,
++			     int srcWidth, int srcHeight,
++			     uint8_t *dstY, int dstStrideY,
++			     uint8_t *dstUV, int dstStrideUV,
++			     int dstWidth, int dstHeight)
++{
++	/* Split into equal even-aligned horizontal bands so every band has the
++	 * exact same vertical scale ratio and whole NV12 UV rows (zero seams).
++	 * Wide QHD (2328x1308 -> 2560x1440) uses 3 bands (436 -> 480); 1080p,
++	 * 720p, 4K and native 1440p use 4 bands.
++	 */
++	unsigned int bands = 1;
++	if (uint64_t(dstWidth) * dstHeight >= 640u * 480u) {
++		for (unsigned int n = kScaleWorkers + 1; n >= 2; n--) {
++			if ((srcHeight % int(2 * n) == 0) && (dstHeight % int(2 * n) == 0)) {
++				bands = n;
++				break;
++			}
++		}
++	}
++
++	if (bands <= 1) {
++		return libyuv::NV12Scale(srcY, srcStrideY, srcUV, srcStrideUV,
++					 srcWidth, srcHeight,
++					 dstY, dstStrideY, dstUV, dstStrideUV,
++					 dstWidth, dstHeight,
++					 libyuv::kFilterBilinear);
++	}
++
++	ensureWorkers();
++
++	const int srcBandH = srcHeight / int(bands);
++	const int dstBandH = dstHeight / int(bands);
++	jobError_.store(0, std::memory_order_relaxed);
++	{
++		std::lock_guard<std::mutex> lock(workerMutex_);
++		job_ = ScaleJob{
++			srcY, srcStrideY, srcUV, srcStrideUV, srcWidth, srcBandH,
++			dstY, dstStrideY, dstUV, dstStrideUV, dstWidth, dstBandH,
++			bands,
++		};
++		pendingWorkers_ = bands - 1;
++		jobGeneration_++;
++	}
++	workerCv_.notify_all();
++
++	int ret = libyuv::NV12Scale(srcY, srcStrideY, srcUV, srcStrideUV,
++				    srcWidth, srcBandH,
++				    dstY, dstStrideY, dstUV, dstStrideUV,
++				    dstWidth, dstBandH,
++				    libyuv::kFilterBilinear);
++	{
++		std::unique_lock<std::mutex> lock(workerMutex_);
++		doneCv_.wait(lock, [&]() { return pendingWorkers_ == 0; });
++	}
++	if (ret)
++		return ret;
++	return jobError_.load(std::memory_order_relaxed);
++}
++
+ void Nv12Processor::process(uint32_t frame, FrameBuffer *input,
+ 			    std::vector<FrameBuffer *> outputs, const DebayerParams &params)
+ {
+@@ -248,10 +379,9 @@ void Nv12Processor::process(uint32_t frame, FrameBuffer *input,
+ 				continue;
+ 			uint8_t *outY = dst->planes()[0].data();
+ 			uint8_t *outUV = separate ? dst->planes()[1].data() : outY + dstYSize;
+-			int ret = libyuv::NV12Scale(y, stride, uv, stride,
++			int ret = scaleNv12(y, stride, uv, stride,
+ 				state.crop.width, state.crop.height, outY, cfg.stride,
+-				outUV, cfg.stride, cfg.size.width, cfg.size.height,
+-				libyuv::kFilterBilinear);
++				outUV, cfg.stride, cfg.size.width, cfg.size.height);
+ 			if (!ret) {
+ 				metadata.status = input->metadata().status;
+ 				metadata.planes()[0].bytesused = separate ? dstYSize : dstYSize * 3 / 2;
+@@ -261,11 +391,11 @@ void Nv12Processor::process(uint32_t frame, FrameBuffer *input,
+ 			continue;
+ 		}
+ 		if (state.crop.size() != cfg.size) {
+-			if (libyuv::NV12Scale(y, stride, uv, stride,
++			if (scaleNv12(y, stride, uv, stride,
+ 				state.crop.width, state.crop.height,
+ 				state.scaled.data(), cfg.size.width,
+ 				state.scaled.data() + cfg.size.width * cfg.size.height, cfg.size.width,
+-				cfg.size.width, cfg.size.height, libyuv::kFilterBilinear))
++				cfg.size.width, cfg.size.height))
+ 				continue;
+ 			y = state.scaled.data();
+ 			uv = y + cfg.size.width * cfg.size.height;
+@@ -321,6 +451,7 @@ void Nv12Processor::stop()
+ 		profileFrames_ = 0;
+ 		profileNsec_.fill(0);
+ 	}
++	stopWorkers();
+ 	inputMaps_.clear();
+ 	outputMaps_.clear();
+ }
+diff --git a/src/libcamera/software_isp/nv12_processor.h b/src/libcamera/software_isp/nv12_processor.h
+index 0bfa59c..9efd474 100644
+--- a/src/libcamera/software_isp/nv12_processor.h
++++ b/src/libcamera/software_isp/nv12_processor.h
+@@ -2,9 +2,13 @@
+ #pragma once
+ 
+ #include <array>
++#include <atomic>
++#include <condition_variable>
+ #include <map>
+ #include <memory>
++#include <mutex>
+ #include <sys/types.h>
++#include <thread>
+ #include <tuple>
+ #include <vector>
+ 
+@@ -23,7 +27,7 @@ class Nv12Processor : public Debayer
+ {
+ public:
+ 	Nv12Processor(std::unique_ptr<SwStatsCpu> stats, const CameraManager &cm);
+-	~Nv12Processor() override = default;
++	~Nv12Processor() override;
+ 	int configure(const StreamConfiguration &input,
+ 		      const std::vector<std::reference_wrapper<const StreamConfiguration>> &outputs,
+ 		      bool ccmEnabled, bool lscEnabled) override;
+@@ -54,8 +58,33 @@ private:
+ 		std::unique_ptr<MappedFrameBuffer> map;
+ 		std::vector<SharedFD> syncFds;
+ 	};
++	struct ScaleJob {
++		const uint8_t *srcY = nullptr;
++		int srcStrideY = 0;
++		const uint8_t *srcUV = nullptr;
++		int srcStrideUV = 0;
++		int srcWidth = 0;
++		int srcBandHeight = 0;
++		uint8_t *dstY = nullptr;
++		int dstStrideY = 0;
++		uint8_t *dstUV = nullptr;
++		int dstStrideUV = 0;
++		int dstWidth = 0;
++		int dstBandHeight = 0;
++		unsigned int bands = 0;
++	};
++	static constexpr unsigned int kScaleWorkers = 3;
+ 	using MappingKey = std::vector<std::tuple<dev_t, ino_t, unsigned int, unsigned int>>;
+ 	Mapping *map(FrameBuffer *buffer, bool write);
++	void ensureWorkers();
++	void stopWorkers();
++	void workerLoop(unsigned int index);
++	int scaleNv12(const uint8_t *srcY, int srcStrideY,
++		      const uint8_t *srcUV, int srcStrideUV,
++		      int srcWidth, int srcHeight,
++		      uint8_t *dstY, int dstStrideY,
++		      uint8_t *dstUV, int dstStrideUV,
++		      int dstWidth, int dstHeight);
+ 	StreamConfiguration input_;
+ 	std::vector<Output> outputs_;
+ 	std::map<MappingKey, Mapping> inputMaps_, outputMaps_;
+@@ -65,6 +94,15 @@ private:
+ 	bool wideQhd_ = false;
+ 	uint64_t profileFrames_ = 0;
+ 	std::array<uint64_t, 8> profileNsec_{};
++	std::mutex workerMutex_;
++	std::condition_variable workerCv_;
++	std::condition_variable doneCv_;
++	std::vector<std::thread> workers_;
++	bool workerStop_ = false;
++	uint64_t jobGeneration_ = 0;
++	unsigned int pendingWorkers_ = 0;
++	std::atomic<int> jobError_{ 0 };
++	ScaleJob job_{};
+ };
+ 
+ } /* namespace libcamera */
