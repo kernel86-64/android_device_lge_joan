@@ -19,7 +19,7 @@
            remote="github" revision="a8cade0b419b83bfa1e46e38c21ca68e33c70875"
            upstream="main" />
   <project path="device/lge/joan/modules/kgsl_joan" name="kernel86-64/kgsl_joan"
-           remote="github" revision="62a4f88fbfc1917ee02b09d2099a767c2f2dd863" upstream="joan-7.3" />
+           remote="github" revision="292bb5c9bbdb3ffaf29723837e8a898fefe7514c" upstream="joan-7.3" />
 
   <!-- apply-patches.sh applies plain diffs to these projects, so pin them to
        the revisions the diffs were generated against. Keep the build/make
