@@ -45,14 +45,21 @@ int main(void)
         }
         state[count] = '\0';
 
-        bool configured = strcmp(state, "configured\n") == 0;
-        if (configured && !held) {
+        /*
+         * Keep the wake lock while the gadget is configured or in USB bus
+         * suspend (host autosuspend): releasing it on "suspended" lets
+         * SystemSuspend enter mem sleep and tear down dwc3/ADB. Release as
+         * soon as the cable is detached ("not attached") or reset.
+         */
+        bool active = strcmp(state, "configured\n") == 0 ||
+                      strcmp(state, "suspended\n") == 0;
+        if (active && !held) {
             if (acquire_wake_lock(PARTIAL_WAKE_LOCK, WAKE_LOCK) != 0) {
                 ALOGE("Cannot acquire USB wake lock");
                 break;
             }
             held = true;
-        } else if (!configured && held) {
+        } else if (!active && held) {
             release_wake_lock(WAKE_LOCK);
             held = false;
         }
