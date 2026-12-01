@@ -1,0 +1,130 @@
+{
+  "date": "2026-12-01",
+  "native_patch_series_count": 13,
+  "build": "native Meson/Ninja -j2, installed stripped matched six-file bundle; no Android/kernel image build",
+  "photo_default_ae_fps_range": [
+    30,
+    30
+  ],
+  "sampled_exposure_us": 33138,
+  "sampled_frame_duration_us": 33324,
+  "sensor_sample_provenance": "completion-time readbacks without frame-start event; not exact latch-time guarantee",
+  "photos": [
+    {
+      "dimensions": [
+        4656,
+        3492
+      ],
+      "bytes": 4815292,
+      "full_decode": "passed"
+    },
+    {
+      "dimensions": [
+        4656,
+        3492
+      ],
+      "bytes": 5206514,
+      "full_decode": "passed"
+    },
+    {
+      "dimensions": [
+        4656,
+        3492
+      ],
+      "bytes": 3579355,
+      "full_decode": "passed"
+    }
+  ],
+  "mode_transition": "PHOTO -> VIDEO -> PHOTO and another successful JPEG",
+  "provider_survived": true,
+  "kernel_rebooted": false,
+  "photo_preview": {
+    "frames": 47,
+    "seconds": 3.00052105699433,
+    "preview_fps": 15.663946063781552,
+    "controls": [
+      {
+        "exposure": 3560,
+        "vertical_blanking": 88,
+        "analogue_gain": 960,
+        "time": 0.24592026000027545,
+        "exposure_gain_product": 56960.0
+      },
+      {
+        "exposure": 3560,
+        "vertical_blanking": 88,
+        "analogue_gain": 960,
+        "time": 0.5996161170187406,
+        "exposure_gain_product": 56960.0
+      },
+      {
+        "exposure": 3560,
+        "vertical_blanking": 88,
+        "analogue_gain": 960,
+        "time": 0.9420654260029551,
+        "exposure_gain_product": 56960.0
+      },
+      {
+        "exposure": 3560,
+        "vertical_blanking": 88,
+        "analogue_gain": 960,
+        "time": 1.2917789430066478,
+        "exposure_gain_product": 56960.0
+      },
+      {
+        "exposure": 3560,
+        "vertical_blanking": 88,
+        "analogue_gain": 960,
+        "time": 1.644173242006218,
+        "exposure_gain_product": 56960.0
+      },
+      {
+        "exposure": 3560,
+        "vertical_blanking": 88,
+        "analogue_gain": 960,
+        "time": 2.019037265999941,
+        "exposure_gain_product": 56960.0
+      },
+      {
+        "exposure": 3560,
+        "vertical_blanking": 88,
+        "analogue_gain": 960,
+        "time": 2.379850918019656,
+        "exposure_gain_product": 56960.0
+      },
+      {
+        "exposure": 3560,
+        "vertical_blanking": 88,
+        "analogue_gain": 960,
+        "time": 2.750448878010502,
+        "exposure_gain_product": 56960.0
+      }
+    ]
+  },
+  "profile_mean_us": {
+    "input_map_sync": 19676.6,
+    "output_convert": 24930.1,
+    "stats": 1050.51,
+    "sync_end": 17183.7,
+    "signals": 158.812
+  },
+  "video_smoke": {
+    "requested_fps": 60,
+    "dimensions": [
+      2560,
+      1440
+    ],
+    "capture_fps": 50.854,
+    "encoded": 201,
+    "eos": true,
+    "camera_error": 0,
+    "mux_errors": 0,
+    "full_strict_decode": "passed"
+  },
+  "remaining": [
+    "full-resolution photo preview throughput",
+    "gamma/color calibration",
+    "residual flicker",
+    "AF tuning"
+  ]
+}

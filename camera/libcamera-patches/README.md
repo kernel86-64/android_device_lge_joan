@@ -229,3 +229,25 @@ On-device verification used property 240 with only LIBCAMERA_JOAN_PROFILE
 in the provider environment; camera metadata exposed fixed 60/120/240
 ranges subject to actual per-resolution frame durations. This does not
 add constrained high-speed sessions or guarantee sustained requested rates.
+
+
+## Photo AE and full-resolution JPEG follow-up (2026-12-01)
+
+- `0012`: default photo preview to fixed 30 FPS while retaining the advertised
+  explicit HFR ranges; emit newly calculated automatic exposure/gain with the
+  matching next-frame VBLANK; sample exposure/gain/VBLANK for result metadata.
+  Without frame-start events these are capture-completion readbacks, not a
+  guarantee of the exact register latch instant.
+- `0013`: obtain internal NV12 JPEG sources from libcamera's system-heap pool,
+  expose logical Y/UV views, and preserve the configured stride in JPEG and
+  thumbnail processing. Advertise even thumbnail dimensions; reject invalid
+  thumbnail geometry without aborting the provider. Legacy gralloc allocation
+  failures return errors instead of aborting the camera service.
+
+Three 4656x3492 JPEGs decoded fully, including a capture after PHOTO -> VIDEO
+-> PHOTO. The provider survived all captures. A short QHD60 single-Surface
+recording also completed with EOS and decoded fully (~50.85 FPS capture).
+Photo preview is still only about 15.5-15.7 FPS: a measured full-resolution
+NV12 processing interval was about 63 ms. Gamma/color calibration, residual
+flicker, AF and preview throughput remain unfinished. See
+`camera/spectra180/photo-results-20261201.json` in the device tree.

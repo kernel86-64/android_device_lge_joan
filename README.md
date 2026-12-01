@@ -504,3 +504,34 @@ patches pass the existing-tree reverse checks used by apply-patches.sh;
 the dependent series was also checked against the pinned clean Aperture base.
 The phone was left in QHD60 mode after testing. Continuous reboot logging
 remains active; no kernel reboot was required for these APK/RRO tests.
+
+
+### Photo exposure and native JPEG failures (2026-12-01)
+
+Photo mode exposed an AE control/metadata mismatch: a requested exposure near
+327 ms was reported with a ~33 ms frame, while the actual sensor was clamped
+near 33 ms at 1x gain. The photo template also used the unrestricted [2,240]
+FPS range. Patch 0012 now defaults ordinary photo preview to [30,30], pairs
+the next calculated exposure/gain with its frame timing, and reports sampled
+sensor controls. A tested result reported 33.138 ms exposure and 33.324 ms
+frame duration consistently. Explicit video HFR ranges remain available.
+
+The first full-resolution still capture exposed two independent provider
+aborts: legacy gralloc_open returned -22 when allocating the intermediate
+NV12 buffer; after that was bypassed, an advertised 160x89 thumbnail hit the
+thumbnailer's even-dimension assertion. Patch 0013 uses the existing libcamera
+source pool, fixes padded NV12 stride handling for JPEG/thumbnail rows, and
+advertises even thumbnail sizes with graceful handling of invalid requests.
+
+Three real 4656x3492 JPEGs (about 3.6-5.2 MB) decoded fully without provider
+failure, including after switching video and photo modes. Photo resolution
+was preserved. A QHD60 single-Surface video smoke test completed with EOS and
+full decoding, reporting ~50.85 FPS capture. These changes do not establish
+sustained 60 FPS recording in Aperture or stock-quality photo rendering.
+
+Photo preview remains about **16 FPS**. Profiling a full-resolution run found
+~19.68 ms input map/sync, ~24.93 ms output conversion, ~1.05 ms statistics,
+~17.18 ms sync completion and ~0.16 ms signalling: about **63 ms per frame**.
+The full 16-MP NV12 path and its CPU/cache work remain a performance issue.
+Gamma, color, residual flicker and AF tuning are unfinished. The native bundle
+and source series are matched; phone testing used RAM-only library overlays.
