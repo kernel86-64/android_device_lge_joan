@@ -65,5 +65,23 @@
     "camera_error": 0,
     "mux_errors": 0
   },
-  "limitation": "QHD60 in Aperture remains below 60 FPS"
+  "limitation": "QHD60 in Aperture remains below 60 FPS",
+  "menu_validation": {
+    "qhd_fps": [
+      "60 FPS",
+      "24 FPS",
+      "30 FPS"
+    ],
+    "uhd_quality_label": "2160p",
+    "uhd_fps": [
+      "24 FPS",
+      "30 FPS"
+    ],
+    "uhd30_preview_restored_default": true
+  },
+  "existing_tree_patch_idempotency": "all three Aperture patches passed git apply --reverse --check",
+  "final_test_ui": {
+    "quality": "1440p",
+    "fps": 60
+  }
 }

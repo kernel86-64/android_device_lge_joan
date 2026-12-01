@@ -495,3 +495,12 @@ and full strict decoding passed. This improves the preceding 30.44 FPS result,
 but **Aperture QHD60 is still not sustained 60 FPS**. A same-session native
 single-Surface retest reported ~52.11 FPS capture, 206 encoded frames and EOS.
 Further NV12 postprocessing and throughput investigation remains necessary.
+
+
+On-device menu cycling also confirmed only 24/30/60 FPS for QHD and 24/30
+FPS for UHD, with no invalid 120-FPS QHD or 60/120-FPS UHD choices. At UHD30,
+the default 1600x1200 preview was restored as intended. All three Aperture
+patches pass the existing-tree reverse checks used by apply-patches.sh;
+the dependent series was also checked against the pinned clean Aperture base.
+The phone was left in QHD60 mode after testing. Continuous reboot logging
+remains active; no kernel reboot was required for these APK/RRO tests.
