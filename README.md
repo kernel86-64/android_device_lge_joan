@@ -332,22 +332,22 @@ Short native NV12 capture tests completed 60 frames without errors at
 QHD60 and 720p240 use narrower sensor crops. These are capture results,
 not a claim of sustained Android app recording at those rates.
 
-The optional [Venus Codec2 integration](media/venus/README.md) encoded
+The [Venus Codec2 integration](media/venus/README.md) encoded
 60 synthetic frames and EOS through Android MediaCodec for all four sizes.
 A real-camera byte-buffer harness produced fully decoded AVC MP4s at
 4K (~20.6 FPS average), QHD (~39.4 FPS), 1080p (~76.2 FPS), and 720p
 (~102.7 FPS). Capture-to-codec copies and frame drops still limit throughput.
 The IPA crash with skipped frames was fixed by snapshotting controls at
 capture and reading back actual sensor controls without frame-start events.
-The production vendor service still needs validation;
-`JOAN_ENABLE_VENUS_CODEC2` remains disabled by default.
+The production vendor service is now installed and started by default;
+a fresh-image cold boot of this integration remains to be validated.
 
 Experimental full-field 2328x1744/60 sensor timing was added separately.
 Exact 2328x1744 capture is verified; the dated recording follow-up below
 separates sensor timing from delivered frame rates.
 
 Normal images select color PIX (`JOAN_SPECTRA180_TEST=off` restores RDI).
-High-FPS sensor/crop modes remain explicit development opt-ins. Gamma is
+High-FPS sensor/crop modes are now selected by the shared build defaults. Gamma is
 linear; black-level/CCM/lens-shading, AF/image-quality tuning, high-speed
 Android sessions and sustained recording performance are unfinished.
 Testing used replacement modules and RAM-only overlays on installed #43;
@@ -420,7 +420,8 @@ a separate mode and is not relabeled as QHD.
 Enable with JOAN_CAMERA_WIDE_QHD=true and JOAN_CAMERA_VIDEO_FPS=60, 120
 or 240 for normal builds, or vendor.joan.camera.wide_qhd=1 before restarting
 the provider during RAM tests. LIBCAMERA_JOAN_WIDE_QHD=1 overrides the
-property for a process. Default is off. With the opt-in enabled, the QHD
+property for a process. Normal joan builds now enable this mode by default.
+With wide QHD enabled, the QHD
 pipeline prefers the binned source, including for lower requested rates.
 Native full-readout QHD30 requires disabling both the wide resample and
 the optional native QHD ROI; frame rate selection alone does not switch
@@ -559,3 +560,27 @@ Gamma, color, residual flicker and AF tuning remain unfinished. The phone
 uses the matched native bundle through RAM overlays; the source/prebuilts
 include it for subsequent builds. Measurements are recorded in
 `camera/spectra180/photo-sync-results-20261201.json`.
+
+
+### Normal-build camera and encoder integration (2026-12-01)
+
+The shared camera defaults now reproduce the tested development configuration:
+IMX351 video cap 240, QHD60/HD240/full-field modes, wide resampled QHD, and
+Venus Codec2 packaging. No per-build JOAN_* exports are needed. JPEG/AE/preview
+fixes are included through the matched libcamera prebuilts; all three Aperture
+patches and all five Codec2 patches are applied by the normal apply-patches.sh
+step. The camera-daemon cpuset includes all eight CPUs, matching runtime tests.
+
+Venus modules now load at post-fs-data after firmware is mounted; the hardware
+service starts only after the actual encoder node is ready. It registers the
+vendor AIDL V2 /default store alongside AOSP /software, so no replacement of
+the software service or debug composite executable is needed. The service
+retains minijail with a V4L2 event-loop extension policy. Its VINTF fragment
+merged successfully with the existing vendor manifest/fragments.
+
+This removes manual boot properties and RAM-library mounts from the intended
+normal-image workflow. Full-image compilation and a cold boot of this new
+service setup have not yet been verified. Earlier device measurements still
+apply only to the tested runtime setup: photo preview ~30 FPS; Aperture QHD60
+~43 FPS average, not sustained 60 FPS. ISP image tuning and random resets
+remain open issues. See media/venus/README.md for startup details.

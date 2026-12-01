@@ -1,0 +1,14 @@
+# V4L2 Codec2/libchrome event loop, in addition to the AOSP base policy.
+# The service keeps minijail enabled; no global seccomp disable is needed.
+epoll_create1: 1
+epoll_ctl: 1
+epoll_pwait: 1
+eventfd2: 1
+getcwd: 1
+pselect6: 1
+sysinfo: 1
+# FD duplication/nonblocking flags and libc/libchrome runtime queries.
+fcntl: 1
+clock_nanosleep: 1
+sched_getaffinity: 1
+prlimit64: 1

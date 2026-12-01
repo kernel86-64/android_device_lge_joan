@@ -41,6 +41,43 @@ apply_series() {
     fi
 }
 
+# Dependent raw patches need a whole-series check: a later patch can replace
+# context from an earlier one, so testing each reverse patch alone is unsafe.
+apply_worktree_series() {
+    local project=$1 dir=$PATCHES/$1 base index patch
+    local -a paths=()
+    base=$(<"$dir/PATCH_BASE")
+    index=$(mktemp)
+    rm -f "$index"
+    if ! GIT_INDEX_FILE="$index" git -C "$TOP/$project" read-tree "$base"; then
+        echo "FAILED   $project base $base is unavailable; repo sync first"
+        rm -f "$index"
+        status=1
+        return
+    fi
+    for patch in "$dir"/*.patch; do
+        if ! GIT_INDEX_FILE="$index" git -C "$TOP/$project" apply --cached "$patch"; then
+            echo "FAILED   $project series does not apply to its pinned base"
+            rm -f "$index"
+            status=1
+            return
+        fi
+    done
+    mapfile -d '' -t paths < <(GIT_INDEX_FILE="$index" git -C "$TOP/$project" diff --cached --name-only -z "$base")
+    if GIT_INDEX_FILE="$index" git -C "$TOP/$project" diff --quiet -- "${paths[@]}"; then
+        echo "applied  $project (worktree series)"
+    elif git -C "$TOP/$project" diff --quiet "$base" -- "${paths[@]}"; then
+        for patch in "$dir"/*.patch; do
+            git -C "$TOP/$project" apply "$patch"
+        done
+        echo "APPLY    $project (worktree series)"
+    else
+        echo "FAILED   $project patched files match neither base nor complete series; preserve/reconcile local changes"
+        status=1
+    fi
+    rm -f "$index"
+}
+
 while IFS= read -r dir; do
     project=${dir#"$PATCHES"/}
     # The manifest now fetches the complete, pinned joan kernel.
@@ -58,6 +95,8 @@ while IFS= read -r dir; do
     if [[ ! -d $TOP/$project ]]; then
         echo "MISSING  $project (is this the top of a lineage-24.0 tree?)"
         status=1
+    elif [[ -f $dir/PATCH_BASE ]]; then
+        apply_worktree_series "$project"
     elif [[ -f $dir/BASE ]]; then
         apply_series "$project"
     else

@@ -192,7 +192,9 @@ a separate mode and is not relabeled as QHD.
 Enable with JOAN_CAMERA_WIDE_QHD=true and JOAN_CAMERA_VIDEO_FPS=60, 120
 or 240 for normal builds, or vendor.joan.camera.wide_qhd=1 before restarting
 the provider during RAM tests. LIBCAMERA_JOAN_WIDE_QHD=1 overrides the
-property for a process. Default is off. With the opt-in enabled, the QHD
+property for a process. Standalone libcamera defaults to off; normal joan
+builds now enable the property through camera/joan-camera-defaults.mk.
+With wide QHD enabled, the QHD
 pipeline prefers the binned source, including for lower requested rates.
 Native full-readout QHD30 requires disabling both the wide resample and
 the optional native QHD ROI; frame rate selection alone does not switch

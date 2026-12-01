@@ -1,9 +1,30 @@
-# Experimental Venus / V4L2 Codec2
+# Venus / V4L2 Codec2 on joan
 
-Disabled by default. `JOAN_ENABLE_VENUS_CODEC2=true` selects the normal
-upstream AIDL service, vendor plugin and AVC codec XML. Apply the source
-patches in `patches/README.md` to external/v4l2_codec2 before building it.
-No full Android build was run for this validation.
+Enabled by default through `camera/joan-camera-defaults.mk`. The normal build
+installs the upstream vendor AIDL service, allocator plugin, AVC capabilities,
+recording profiles and both seccomp policies. Run `apply-patches.sh` after each
+repo sync; it applies the complete pinned Codec2 series automatically.
+No extra repository, per-build flags, root debug service or RAM overlays are
+required by this configuration. `JOAN_ENABLE_VENUS_CODEC2=false` is the opt-out.
+
+At post-fs-data, `joan_venus_boot` loads venus_core/venus_dec/venus_enc after
+firmware is mounted. It waits up to 20 seconds for the named encoder node,
+then publishes `vendor.joan.venus.ready=1` to start the vendor service. Failure
+leaves hardware encoding offline while AOSP software codecs remain available.
+The service registers AIDL V2 IComponentStore/default; AOSP's software instance
+is retained. Only hardware AVC encoding is enabled; hardware decoding has not
+been validated. The Codec2 scanner now checks all existing /dev/video nodes
+rather than silently missing codec nodes above video9. The added seccomp
+policy permits the V4L2/libchrome event loop without disabling minijail.
+
+Source checks cover the whole patch series on a clean checkout and on repeat
+invocations, preservation of unrelated local edits, C++ syntax, init rc syntax
+and a successful vendor VINTF merge. These are configuration/source checks;
+a fresh full-image build and cold boot of this service integration have not
+yet been run. The recording measurements below came from the earlier RAM
+service and must not be presented as validation of the new init service.
+
+## Earlier driver and recording measurements
 
 The MSM8998 Venus driver now probes with the 7.3 source port. Android
 MediaCodec testing exposed a static-session DMABUF registration ordering
@@ -33,15 +54,10 @@ A camera-to-MediaCodec byte-buffer test produced a fully decodable 4K MP4:
 control-history crash was fixed; all four camera clips finished with EOS. That harness uses CPU copies and does not establish stable 4K30. Proper vendor service packaging and Aperture integration remain to be validated;
 the native Camera2 Surface diagnostic works (see the follow-up below). Keep this opt-in.
 
-On a build containing the changed kernel and optional package, capture logs
-and request the driver, then the service:
-
-```sh
-adb shell setprop vendor.joan.venus.enable 1
-adb shell setprop vendor.joan.venus.codec2 1
-```
-
-Both triggers are volatile. Discover encoder/decoder nodes through
+Normal builds now load the driver and start the service automatically.
+The manual `vendor.joan.venus.enable=1` trigger remains available for diagnosis.
+`vendor.joan.venus.ready` is a volatile readiness result, not a persistent
+switch to set before probing. Discover encoder/decoder nodes through
 `/sys/class/video4linux/*/name`; node numbers can change. The service's
 VINTF fragment comes from its package: do not add a second main-manifest
 entry. Do not restart servicemanager/vold to refresh a manifest on a live
@@ -76,8 +92,9 @@ Direct ISP capture into Surface buffers is the next experiment, not yet
 implemented. No constrained high-speed sessions/batching are advertised.
 
 Spontaneous resets remain unresolved; the latest resets have no captured
-panic/pstore identifying their cause. The production vendor Codec2 service
-still needs validation; the debug composite service is not shipped.
+panic/pstore identifying their cause. The temporary composite service is not
+shipped. The normal vendor service is now configured as described above;
+cold-boot validation is still pending.
 
 ## Aperture resolution profiles
 
@@ -107,8 +124,8 @@ profile visibility; multi-stream recording through the app still needs its
 own throughput validation. The FPS-pruning resource overlay is source-only
 until the next normal image build; use UHD30 and QHD60 in the RAM test.
 
-The optional Venus package now carries the tested encoder settings:
+The default Venus package carries the tested encoder settings:
 fixed_framerate=1 and mmap_output=1, alongside system DMA heaps and AIDL
 transport. This preserves the RAM tests' clock policy and coherent MMAP
-bitstream path. Source patches must be applied before building; the normal
-vendor service package still needs validation and remains opt-in.
+bitstream path. The normal patch entry point applies the source series before building.
+The vendor service is enabled by default; cold-boot validation remains pending.

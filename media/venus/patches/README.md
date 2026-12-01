@@ -26,3 +26,9 @@ service. JOAN_ENABLE_VENUS_CODEC2=false disables the integration explicitly.
 The temporary composite debug service is not shipped; normal AOSP software
 codecs remain available alongside the vendor hardware service. Strict full-file
 decoding is required in addition to frame counts; see ../README.md for results.
+
+
+0005 declares the V2 AIDL service actually linked by Android 17 and probes
+all existing video nodes, so CAMSS cold-boot numbering cannot hide Venus
+above video9. PATCH_BASE makes apply-patches.sh compare the complete dependent
+series instead of rejecting an earlier patch whose context a later one changed.

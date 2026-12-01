@@ -1,5 +1,5 @@
-# Override the package rc (android.hardware.* sorts before joan-*). Probe the
-# driver first; only start this service once Venus V4L2 nodes have appeared.
+# The hardware /default instance coexists with AOSP's /software instance.
+# Override the package rc: do not enumerate devices before Venus has probed.
 service android-hardware-media-c2-v4l2-hal /vendor/bin/hw/android.hardware.media.c2-service-v4l2
     override
     disabled
@@ -10,5 +10,15 @@ service android-hardware-media-c2-v4l2-hal /vendor/bin/hw/android.hardware.media
     task_profiles ProcessCapacityHigh
     setenv MESA_GLSL_CACHE_DISABLE 1
 
-on property:vendor.joan.venus.codec2=1
+service joan_venus_boot /vendor/bin/sh /vendor/bin/joan_venus_boot.sh
+    disabled
+    oneshot
+    user root
+    group root camera
+    seclabel u:r:vendor_modprobe:s0
+
+on post-fs-data
+    start joan_venus_boot
+
+on property:vendor.joan.venus.ready=1
     start android-hardware-media-c2-v4l2-hal
