@@ -3,6 +3,17 @@
 set -eu
 exec >> /dev/joan-graphics-boot.log 2>&1
 echo "GPU bringup $(cat /proc/uptime)"
+# H932 (T-Mobile) uses its own signed Adreno 540 zap shader; bind-mount it over
+# the default H930/US998 set so read-only EROFS /vendor needs no install-time mutation.
+if grep -q "LG-H932" /proc/cmdline; then
+    for s in b00 b01 b02 elf mdt; do
+        src="/vendor/firmware/qcom/H932/a540_zap.$s"
+        dst="/vendor/firmware/qcom/a540_zap.$s"
+        if [ -s "$src" ] && [ -e "$dst" ]; then
+            mount -o bind "$src" "$dst" 2>/dev/null || true
+        fi
+    done
+fi
 lsmod | grep -q "^msm_kgsl " || insmod /vendor/lib/modules/msm_kgsl.ko joan_trace=0
 lsmod | grep -q "^cma_heap " || insmod /vendor/lib/modules/cma_heap.ko
 lsmod | grep -q "^ion_legacy " || insmod /vendor/lib/modules/ion_legacy.ko
