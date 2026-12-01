@@ -355,9 +355,10 @@ no userdata or FBE credentials were changed.
 
 DDR transition investigation has started. The kernel retains the normal
 1555-MHz request ceiling and adds a root-only diagnostic active/sleep request
-pair, disabled by default. It has passed compiler syntax checks but has not
-been built or run on the phone. Physical DDR frequency has not been measured;
-1804 MHz has not been enabled by this work. See tools/ddr/README.md and the
+pair, disabled by default. Diagnostic kernel #44-k64 was built and tested:
+paired 1804000-kHz requests and subsequent lower requests completed in short
+and RAM-load tests. Physical DDR frequency has not been measured, and the
+production 1804-MHz limit has not been enabled. See tools/ddr/README.md and the
 kernel's Documentation/admin-guide/joan-ddr-testing.rst.
 
 ## Recording follow-up, 2026-11-30
@@ -603,3 +604,28 @@ hung the phone without an observed BIMC clock-change request. Automatic
 reprobe has therefore been removed. modules.blocklist prevents early ueventd
 loading, and the boot helper checks firmware before the first explicit load.
 It refuses to retry an already loaded but unbound driver. No DDR frequency changes were made for this diagnosis.
+
+
+### DDR diagnostic kernel and transition tests (2026-12-01)
+
+Only the kernel Image.gz/joan DTB were built with two jobs. The installed
+#44-k64 uses internal release 7.3.0+ for existing-module compatibility; the
+normal full-build defconfig keeps -k64. Boot header, cmdline and ramdisk were
+preserved and partition readback verified. Four invalid test pairs were
+rejected; normal mode is 0,0 with the existing 1555-MHz ceiling.
+
+Paired 1804000-kHz active/sleep requests returned to 1555000 successfully,
+including after about a minute of RAM writes. For dynamic-downshift isolation,
+a temporary DTB disabled Venus and all seven ICC providers synchronized.
+With graphics stopped, a further minute at high requests returned to normal
+dynamic requests down to 312500 kHz. A 128-MiB pattern copied/hashed 44 times
+had no mismatches; RAM working set was 256 MiB, not the entire physical RAM.
+Physical clock frequency was not measured, so these results do not certify
+DDR at 1804 MHz or justify removing the production limit.
+
+GPU hangs with a NULL-PC Oops occurred with the GUI active, including before
+any high request; the GUI dynamic test also failed during its high hold.
+Headless results must not be relabeled as GUI stability or a DDR fix. The
+standard DTB, CPU limits and mode 0,0 were restored after testing and Android
+booted again. See tools/ddr/kernel-results-20261201.json. A full Android image
+and the new vendor Codec2 init integration remain unvalidated by this test.
