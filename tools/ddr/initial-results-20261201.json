@@ -1,0 +1,21 @@
+{
+  "traces": {
+    "rpm-capture-01": {
+      "rpm_returns": 60,
+      "nonzero_rpm_returns": [],
+      "bimc_clock_requests": 0,
+      "trace_lines": 120
+    },
+    "rpm-venus-reprobe": {
+      "rpm_returns": 11,
+      "nonzero_rpm_returns": [],
+      "bimc_clock_requests": 0,
+      "trace_lines": 22
+    }
+  },
+  "frequency_writes": false,
+  "physical_ddr_clock_measured": false,
+  "venus_reprobe_hung_device": true,
+  "adb_returned_after_forced_reboot": true,
+  "test_rates_parameter_run_on_device": false
+}
