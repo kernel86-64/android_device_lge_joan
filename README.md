@@ -353,10 +353,12 @@ Android sessions and sustained recording performance are unfinished.
 Testing used replacement modules and RAM-only overlays on installed #43;
 no userdata or FBE credentials were changed.
 
-Deferred until camera bring-up is complete: investigate the reported DDR
-ceiling of 1555 MHz versus the intended 1804 MHz, including why the previous
-port could not enable the higher rate. Those figures are user-reported and
-have not been revalidated here; no DDR changes are part of camera testing.
+DDR transition investigation has started. The kernel retains the normal
+1555-MHz request ceiling and adds a root-only diagnostic active/sleep request
+pair, disabled by default. It has passed compiler syntax checks but has not
+been built or run on the phone. Physical DDR frequency has not been measured;
+1804 MHz has not been enabled by this work. See tools/ddr/README.md and the
+kernel's Documentation/admin-guide/joan-ddr-testing.rst.
 
 ## Recording follow-up, 2026-11-30
 

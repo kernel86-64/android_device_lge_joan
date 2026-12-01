@@ -21,9 +21,9 @@
   "shell_syntax_passed": true,
   "vendor_vintf_merge_passed": true,
   "actual_product_copy_files": {
-    "total": 787,
+    "total": 788,
     "missing": 0,
-    "venus_inputs": 5
+    "venus_inputs": 6
   },
   "graph_generation": {
     "android_compilation_disabled": true,
@@ -63,6 +63,13 @@
     "boot_interconnect_votes_still_present": true,
     "ddr_frequency_changed": false,
     "actual_ddr_clock_measured": false,
-    "source_followup": "Retry unbound Venus after verifying firmware parts, because modprobe alone does not retry an already loaded driver"
+    "source_followup": "Superseded: do not retry an already failed Venus probe; block early ueventd autoload and verify firmware before the first explicit load."
+  },
+  "venus_reprobe_followup": {
+    "hung_phone": true,
+    "bimc_clock_change_requests_in_saved_trace": 0,
+    "ddr_1804_enabled": false,
+    "adb_returned_after_forced_reboot": true,
+    "new_boot_helper_refuses_reprobe": true
   }
 }
