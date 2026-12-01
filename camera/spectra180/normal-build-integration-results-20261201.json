@@ -46,5 +46,12 @@
     "Residual flicker",
     "Sustained requested recording rates",
     "Random resets"
-  ]
+  ],
+  "tested_kernel_module_sources_vs_pinned_kernel": {
+    "camss_source_files_checked": 41,
+    "camss_differences": "only temporary driver name and whitespace",
+    "imx351_differences": "only temporary driver name and matching subdevice name for that renamed driver",
+    "imx351_video_register_tables_identical": true,
+    "venus_source_files_identical": 34
+  }
 }
