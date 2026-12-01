@@ -1,0 +1,50 @@
+{
+  "date": "2026-12-01",
+  "device_build_inputs_commit": "0472f0fb6f7006e2588095bec372fab8c9514ce1",
+  "camera_defaults": {
+    "video_fps_cap": 240,
+    "qhd60": true,
+    "hd240": true,
+    "full_fov60": true,
+    "wide_qhd": true,
+    "spectra180_color": true,
+    "venus_codec2": true
+  },
+  "normal_patch_runner": {
+    "clean_codec2_checkout": true,
+    "repeat_invocation": true,
+    "unrelated_local_edits_preserved": true,
+    "all_platform_patch_checks": true
+  },
+  "codec2_source_cpp_syntax_passed": true,
+  "init_rc_verifier_passed": true,
+  "shell_syntax_passed": true,
+  "vendor_vintf_merge_passed": true,
+  "actual_product_copy_files": {
+    "total": 787,
+    "missing": 0,
+    "venus_inputs": 5
+  },
+  "graph_generation": {
+    "android_compilation_disabled": true,
+    "image_packaging_disabled": true,
+    "command": "build/soong/soong_ui.bash --make-mode --skip-ninja -j2 android.hardware.media.c2-service-v4l2 Aperture",
+    "successful": false,
+    "failure": "Soong analysis terminated with signal: killed after memory stall reports"
+  },
+  "fresh_full_image_build_tested": false,
+  "new_init_service_cold_boot_tested": false,
+  "phone_available_during_checks": false,
+  "prior_measured_performance": {
+    "photo_preview_fps_approximately": 30,
+    "aperture_resampled_qhd60_average_fps": 43.15340257154096,
+    "sustained_qhd60": false
+  },
+  "remaining": [
+    "Fresh full-image build and cold boot verification",
+    "ISP gamma/color/AF tuning",
+    "Residual flicker",
+    "Sustained requested recording rates",
+    "Random resets"
+  ]
+}

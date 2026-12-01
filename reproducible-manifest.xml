@@ -1252,7 +1252,7 @@
   <project name="trusty/vendor/google/aosp" remote="aosp" revision="93e3ca36bc59e5d357b226e4e5254f8e478213f2" upstream="refs/tags/android-17.0.0_r1" dest-branch="refs/tags/android-17.0.0_r1" groups="pdk,trusty">
     <copyfile src="lk_inc.mk" dest="lk_inc.mk" />
   </project>
-  <project path="device/lge/joan" name="kernel86-64/android_device_lge_joan" remote="github" revision="bce920f7f2a9fdff5601a857d4f34dfa08eb3a54" upstream="lineage-24.0" />
+  <project path="device/lge/joan" name="kernel86-64/android_device_lge_joan" remote="github" revision="0472f0fb6f7006e2588095bec372fab8c9514ce1" upstream="lineage-24.0" />
   <project path="vendor/lge/joan" name="kernel86-64/proprietary_vendor_lge_joan" remote="github" revision="5a280e4b483e20eec57a94342bea16b08403a723" upstream="lineage-24.0" />
   <project path="kernel/lge/joan-7.3" name="kernel86-64/android_kernel_lge_joan" remote="github" revision="a7f21c462832540a514b7a50d5560dd5be439ff6" upstream="port-7.3-android" />
   <project path="device/lge/joan/modules/ion_legacy" name="kernel86-64/ion_legacy" remote="github" revision="a8cade0b419b83bfa1e46e38c21ca68e33c70875" upstream="main" />

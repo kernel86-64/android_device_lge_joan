@@ -132,7 +132,7 @@ m bacon
 `reproducible-manifest.xml` freezes all 1,245 projects to the exact commits
 in this source snapshot, including the complete kernel, vendor blobs and
 external modules. Apply the tracked platform patches after syncing. The device
-project is pinned to `bce920f7f2a9fdff5601a857d4f34dfa08eb3a54`; the later
+project is pinned to `0472f0fb6f7006e2588095bec372fab8c9514ce1`; the later
 manifest/documentation commit does not change build inputs.
 The published VINTF layout passed checkvintf and was tested on H930DS. The
 sensor lifetime fix is in this revision and the current phone is running a
@@ -584,3 +584,11 @@ service setup have not yet been verified. Earlier device measurements still
 apply only to the tested runtime setup: photo preview ~30 FPS; Aperture QHD60
 ~43 FPS average, not sustained 60 FPS. ISP image tuning and random resets
 remain open issues. See media/venus/README.md for startup details.
+
+
+The 2026-12-01 graph-only verification used --skip-ninja, so Android
+compilation and image packaging were disabled. Its Soong analysis process
+was killed after reporting memory stalls; a successful regenerated graph is
+not claimed. Separately, the actual product configuration resolved all 787
+copy inputs to existing source files, including the five Venus install inputs.
+Full-image build and cold-boot verification remain necessary.
