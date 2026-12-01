@@ -10,6 +10,11 @@
 LOCAL_PATH := device/lge/joan
 include $(LOCAL_PATH)/camera/joan-camera-defaults.mk
 
+# Prevent ueventd from probing Venus before firmware is mounted. Lineage's
+# kernel installer preserves this file while installing modules/depmod output.
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/media/venus/modules.blocklist:$(TARGET_COPY_OUT_VENDOR)/lib/modules/modules.blocklist
+
 PRODUCT_SHIPPING_API_LEVEL := 25
 
 # ART: use the CC collector. With CMC (userfaultfd) zygote hangs right after

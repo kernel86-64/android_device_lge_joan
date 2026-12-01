@@ -1,0 +1,5 @@
+# Load these explicitly from joan_venus_boot after firmware is mounted.
+# Retrying a failed pre-firmware Venus probe can hang the SoC.
+blocklist venus_core
+blocklist venus_dec
+blocklist venus_enc

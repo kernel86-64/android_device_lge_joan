@@ -596,6 +596,8 @@ Full-image build and cold-boot verification remain necessary.
 
 A subsequent read-only check on the phone found that an early Venus probe
 failed with ENOENT before firmware was mounted, leaving the device unbound
-and BIMC sync_state pending. The boot helper now also retries that unbound
-device after checking all firmware parts; modprobe alone would not retry an
-already loaded module. No DDR frequency changes were made for this diagnosis.
+and BIMC sync_state pending. A live retry subsequently
+hung the phone without an observed BIMC clock-change request. Automatic
+reprobe has therefore been removed. modules.blocklist prevents early ueventd
+loading, and the boot helper checks firmware before the first explicit load.
+It refuses to retry an already loaded but unbound driver. No DDR frequency changes were made for this diagnosis.

@@ -3,13 +3,7 @@
 # Publish readiness only after the actual encoder node exists, irrespective
 # of CAMSS/Venus video numbering. Software codecs stay available on failure.
 setprop vendor.joan.venus.ready 0
-if ! /vendor/bin/modprobe -a -d /vendor/lib/modules venus_core venus_dec venus_enc; then
-    log -t joan_venus "Venus module loading failed; hardware codec remains offline"
-    exit 1
-fi
-# ueventd may have loaded these modules before firmware_mnt was mounted.
-# modprobe succeeds for an already loaded module without retrying its failed
-# probe. Retry the unbound device now that all signed firmware parts exist.
+# Check before loading anything: a failed early probe cannot safely be retried.
 for part in mdt b00 b01 b02 b03 b04; do
     if [ ! -r "/vendor/firmware/qcom/msm8998/joan/venus.$part" ]; then
         log -t joan_venus "Missing Venus firmware part $part; leaving hardware codec offline"
@@ -17,10 +11,15 @@ for part in mdt b00 b01 b02 b03 b04; do
     fi
 done
 venus_device=/sys/bus/platform/devices/cc00000.video-codec
-if [ -d "$venus_device" ] && [ ! -L "$venus_device/driver" ]; then
-    if ! echo cc00000.video-codec > /sys/bus/platform/drivers_probe; then
-        log -t joan_venus "Venus reprobe failed; waiting for a deferred probe"
-    fi
+if [ -d /sys/module/venus_core ] && [ ! -L "$venus_device/driver" ]; then
+    log -t joan_venus "Venus was already loaded but is unbound; refusing unsafe reprobe"
+    exit 1
+fi
+# ueventd honors modules.blocklist. This explicit modprobe omits -b and loads
+# the drivers once, after firmware is ready. Never write drivers_probe here.
+if ! /vendor/bin/modprobe -a -d /vendor/lib/modules venus_core venus_dec venus_enc; then
+    log -t joan_venus "Venus module loading failed; hardware codec remains offline"
+    exit 1
 fi
 attempt=0
 while [ "$attempt" -lt 20 ]; do

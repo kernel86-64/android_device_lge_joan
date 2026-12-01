@@ -8,9 +8,10 @@ No extra repository, per-build flags, root debug service or RAM overlays are
 required by this configuration. `JOAN_ENABLE_VENUS_CODEC2=false` is the opt-out.
 
 At post-fs-data, `joan_venus_boot` loads venus_core/venus_dec/venus_enc after
-firmware is mounted. If ueventd already loaded the modules before firmware was mounted, it
-retries the unbound Venus device after checking all firmware parts. This
-avoids leaving interconnect sync_state pending after the early ENOENT.
+firmware is mounted. The installed modules.blocklist prevents ueventd from loading Venus early.
+The helper checks all firmware parts before explicit modprobe (without -b).
+An already loaded but unbound Venus driver is left offline: a live retry
+hung the phone during investigation, so drivers_probe is never written.
 It waits up to 20 seconds for the named encoder node,
 then publishes `vendor.joan.venus.ready=1` to start the vendor service. Failure
 leaves hardware encoding offline while AOSP software codecs remain available.
