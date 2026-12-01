@@ -1,0 +1,120 @@
+diff --git a/src/android/camera_capabilities.cpp b/src/android/camera_capabilities.cpp
+index 4feb02a..b06c519 100644
+--- a/src/android/camera_capabilities.cpp
++++ b/src/android/camera_capabilities.cpp
+@@ -1453,6 +1453,17 @@ int CameraCapabilities::initializeStaticMetadata()
+ 		if (fps >= minFps && fps < maxYUVFps)
+ 			availableAeFpsTarget.insert(availableAeFpsTarget.end(), { fps, fps });
+ 	}
++	/* Keep normal photo preview responsive in low light. High-rate and
++	 * long-exposure ranges remain available for explicit requests.
++	 */
++	int32_t previewMax = std::max(minFps, std::min<int32_t>(30, maxYUVFps));
++	int32_t previewMin = std::clamp<int32_t>(15, minFps, previewMax);
++	bool hasPreviewRange = false;
++	for (size_t i = 0; i + 1 < availableAeFpsTarget.size(); i += 2)
++		hasPreviewRange |= availableAeFpsTarget[i] == previewMin &&
++				   availableAeFpsTarget[i + 1] == previewMax;
++	if (!hasPreviewRange)
++		availableAeFpsTarget.insert(availableAeFpsTarget.end(), { previewMin, previewMax });
+ 	staticMetadata_->addEntry(ANDROID_CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES,
+ 				  availableAeFpsTarget);
+ 
+@@ -1589,11 +1600,25 @@ std::unique_ptr<CameraMetadata> CameraCapabilities::requestTemplatePreview() con
+ 	}
+ 
+ 	/*
+-	 * Assume the AE_AVAILABLE_TARGET_FPS_RANGE static metadata
+-	 * starts with {min, max}, followed by {max, max} if different.
++	 * Prefer a steady normal preview cadence; explicit requests can select
++	 * the higher rates retained in the static metadata.
+ 	 */
+-	requestTemplate->addEntry(ANDROID_CONTROL_AE_TARGET_FPS_RANGE,
+-				  entry.data.i32, 2);
++	const int32_t *previewRange = entry.data.i32;
++	int32_t availableMin = entry.data.i32[0];
++	int32_t availableMax = entry.data.i32[1];
++	for (size_t i = 0; i + 1 < entry.count; i += 2) {
++		availableMin = std::min(availableMin, entry.data.i32[i]);
++		availableMax = std::max(availableMax, entry.data.i32[i + 1]);
++	}
++	const int32_t previewMax = std::max(availableMin, std::min<int32_t>(30, availableMax));
++	const int32_t previewMin = previewMax;
++	for (size_t i = 0; i + 1 < entry.count; i += 2) {
++		if (entry.data.i32[i] == previewMin && entry.data.i32[i + 1] == previewMax) {
++			previewRange = entry.data.i32 + i;
++			break;
++		}
++	}
++	requestTemplate->addEntry(ANDROID_CONTROL_AE_TARGET_FPS_RANGE, previewRange, 2);
+ 
+ 	/*
+ 	 * Get thumbnail sizes from static metadata and add the first non-zero
+diff --git a/src/ipa/softisp/softisp.cpp b/src/ipa/softisp/softisp.cpp
+index de0fbd4..22ea17f 100644
+--- a/src/ipa/softisp/softisp.cpp
++++ b/src/ipa/softisp/softisp.cpp
+@@ -254,11 +254,34 @@ void IPASoftIsp::processStats(const uint32_t frame,
+ 	ControlList metadata(controls::controls);
+ 	for (const auto &algo : algorithms())
+ 		algo->process(context_, frame, frameContext, stats_, metadata);
++	/* Generic AGC also computes the next frame's timing. Report the
++	 * captured sensor controls here, not that future target. Without a
++	 * frame-start event these are completion-time readbacks, not a
++	 * guarantee of the exact register latch instant.
++	 */
++	const utils::Duration exposureDuration =
++		context_.configuration.agc.lineDuration * frameContext.sensor.exposure;
++	metadata.set(controls::ExposureTime, exposureDuration.get<std::micro>());
++	metadata.set(controls::AnalogueGain, frameContext.sensor.gain);
++	if (sensorControls.contains(V4L2_CID_VBLANK)) {
++		int32_t lines = context_.sensorInfo.outputSize.height +
++			sensorControls.get(V4L2_CID_VBLANK).get<int32_t>();
++		const utils::Duration duration = context_.configuration.agc.lineDuration * lines;
++		metadata.set(controls::FrameDuration, duration.get<std::micro>());
++	}
+ 	metadataReady.emit(frame, metadata);
+ 
+ 	ControlList ctrls(context_.sensorControls);
+-	agc::prepareControls(ctrls, context_.camHelper.get(),
+-			     frameContext.agc.exposure, frameContext.agc.gain);
++	/* process() has just calculated the next automatic exposure and frame
++	 * duration. Send that exposure/gain with its matching VBLANK, rather
++	 * than mixing the completed frame's exposure with the next duration.
++	 * Manual controls still come from this request's frame context.
++	 */
++	uint32_t exposure = frameContext.agc.autoExposureEnabled
++		? context_.activeState.agc.automatic.exposure : frameContext.agc.exposure;
++	double gain = frameContext.agc.autoGainEnabled
++		? context_.activeState.agc.automatic.gain : frameContext.agc.gain;
++	agc::prepareControls(ctrls, context_.camHelper.get(), exposure, gain);
+ 	/* Apply requested frame duration, not just exposure/gain metadata. */
+ 	if (context_.sensorControls.count(V4L2_CID_VBLANK)) {
+ 		const ControlInfo &info = context_.sensorControls.at(V4L2_CID_VBLANK);
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index 83d699c..cd6f089 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -1021,13 +1021,16 @@ void SimpleCameraData::imageBufferReady(FrameBuffer *buffer)
+ 			if (info) {
+ 				if (frameStartEmitter_)
+ 					info->sensorControls = delayedCtrls_->get(buffer->metadata().sequence);
+-				else
+-					/* No frame-start events: controls are applied directly.
+-					 * Request sequence does not index the delayed queue.
++				else {
++					/* No frame-start events: sample the actual controls,
++					 * including frame timing, at capture completion.
+ 					 */
+-					info->sensorControls = sensor_->getControls(
+-						std::array<uint32_t, 2>{ V4L2_CID_EXPOSURE,
+-									V4L2_CID_ANALOGUE_GAIN });
++					std::vector<uint32_t> ids{ V4L2_CID_EXPOSURE,
++								   V4L2_CID_ANALOGUE_GAIN };
++					if (sensor_->controls().count(V4L2_CID_VBLANK))
++						ids.push_back(V4L2_CID_VBLANK);
++					info->sensorControls = sensor_->getControls(ids);
++				}
+ 			}
+ 		}
+ 
