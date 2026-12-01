@@ -1,6 +1,6 @@
 {
   "date": "2026-12-01",
-  "device_build_inputs_commit": "0472f0fb6f7006e2588095bec372fab8c9514ce1",
+  "device_build_inputs_commit": "c8477c23b118cb5f4141fc730c59f3ec7bf702ac",
   "camera_defaults": {
     "video_fps_cap": 240,
     "qhd60": true,
@@ -53,5 +53,16 @@
     "imx351_differences": "only temporary driver name and matching subdevice name for that renamed driver",
     "imx351_video_register_tables_identical": true,
     "venus_source_files_identical": 34
+  },
+  "read_only_phone_followup": {
+    "battery_percent": 20,
+    "kernel": "7.3.0+ #43",
+    "venus_early_probe_firmware_error": -2,
+    "venus_driver_bound": false,
+    "bimc_state_synced": false,
+    "boot_interconnect_votes_still_present": true,
+    "ddr_frequency_changed": false,
+    "actual_ddr_clock_measured": false,
+    "source_followup": "Retry unbound Venus after verifying firmware parts, because modprobe alone does not retry an already loaded driver"
   }
 }

@@ -132,7 +132,7 @@ m bacon
 `reproducible-manifest.xml` freezes all 1,245 projects to the exact commits
 in this source snapshot, including the complete kernel, vendor blobs and
 external modules. Apply the tracked platform patches after syncing. The device
-project is pinned to `0472f0fb6f7006e2588095bec372fab8c9514ce1`; the later
+project is pinned to `c8477c23b118cb5f4141fc730c59f3ec7bf702ac`; the later
 manifest/documentation commit does not change build inputs.
 The published VINTF layout passed checkvintf and was tested on H930DS. The
 sensor lifetime fix is in this revision and the current phone is running a
