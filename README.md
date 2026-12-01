@@ -529,9 +529,33 @@ was preserved. A QHD60 single-Surface video smoke test completed with EOS and
 full decoding, reporting ~50.85 FPS capture. These changes do not establish
 sustained 60 FPS recording in Aperture or stock-quality photo rendering.
 
-Photo preview remains about **16 FPS**. Profiling a full-resolution run found
+Before patch 0014, photo preview ran at about **16 FPS**. Profiling a full-resolution run found
 ~19.68 ms input map/sync, ~24.93 ms output conversion, ~1.05 ms statistics,
 ~17.18 ms sync completion and ~0.16 ms signalling: about **63 ms per frame**.
 The full 16-MP NV12 path and its CPU/cache work remain a performance issue.
 Gamma, color, residual flicker and AF tuning are unfinished. The native bundle
 and source series are matched; phone testing used RAM-only library overlays.
+
+
+### Photo preview DMA synchronization follow-up (2026-12-01)
+
+Patch 0014 removes duplicate input DMA-buf synchronization only for the
+internally allocated V4L2 MMAP capture pool: vb2_dma_sg already synchronizes
+for CPU access before DQBUF and for device access at QBUF. Imported RAW/client
+inputs retain explicit synchronization, as do all output buffers. Setting
+LIBCAMERA_JOAN_FORCE_INPUT_SYNC=1 restores the explicit input path for diagnosis.
+
+With full 4656x3492 sensor readout preserved, photo preview measured **30.01
+FPS** over 153 frames/5.099 seconds, up from about 16 FPS. Another 4656x3492
+JPEG (4,582,547 bytes) decoded fully. Switching the live sensor test pattern
+from the real scene to bars and back confirmed fresh frames; test_pattern
+was restored to zero. No kernel changes or partition writes were needed.
+
+Aperture QHD60 preview plus recording improved to **43.15 FPS average** in
+an 11.46-second H.264/AAC clip (495 video frames); timestamps increased and
+strict full decoding passed. This remains below sustained 60 FPS. Wide QHD
+still resamples a 2328-pixel-wide source to 2560x1440 as described above.
+Gamma, color, residual flicker and AF tuning remain unfinished. The phone
+uses the matched native bundle through RAM overlays; the source/prebuilts
+include it for subsequent builds. Measurements are recorded in
+`camera/spectra180/photo-sync-results-20261201.json`.

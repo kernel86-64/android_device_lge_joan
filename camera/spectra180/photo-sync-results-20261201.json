@@ -1,0 +1,89 @@
+{
+  "date": "2026-12-01",
+  "patch": "0014-spectra-avoid-duplicate-sync-on-v4l2-mmap-input.patch",
+  "photo_preview_before_fps": [
+    15.5,
+    15.7
+  ],
+  "photo_preview_after": {
+    "frames": 153,
+    "timestamp_span_seconds": 5.098702,
+    "fps": 30.00763723786956
+  },
+  "photo_sensor_readout": [
+    4656,
+    3492
+  ],
+  "jpeg": {
+    "width": 4656,
+    "height": 3492,
+    "bytes": 4582547,
+    "full_decode_passed": true
+  },
+  "freshness": {
+    "before_to_bars_mean_abs": 122.81764719848053,
+    "bars_to_restored_mean_abs": 122.3685166191833,
+    "test_pattern_restored": "test_pattern: 0 (Disabled)"
+  },
+  "aperture_qhd60": {
+    "frames": 495,
+    "packet_span_fps": 43.15340257154096,
+    "median_packet_fps": 59.94125756758216,
+    "max_gap_ms": 49.98899999999999,
+    "non_increasing_pts": 0,
+    "streams": [
+      {
+        "codec_name": "h264",
+        "codec_type": "video",
+        "width": 2560,
+        "height": 1440,
+        "duration": "11.464233",
+        "nb_frames": "495"
+      },
+      {
+        "codec_name": "aac",
+        "codec_type": "audio",
+        "width": null,
+        "height": null,
+        "duration": "11.449728",
+        "nb_frames": "493"
+      }
+    ]
+  },
+  "strict_full_video_decode_passed": true,
+  "sustained_qhd60_demonstrated": false,
+  "wide_qhd_source": [
+    2328,
+    1312
+  ],
+  "wide_qhd_crop": [
+    2328,
+    1308
+  ],
+  "wide_qhd_output": [
+    2560,
+    1440
+  ],
+  "remaining": [
+    "ISP gamma/color calibration",
+    "residual flicker",
+    "AF tuning",
+    "sustained HFR throughput"
+  ],
+  "runtime_installation": "RAM library overlays, no partition writes",
+  "final_matched_bundle_retest": {
+    "preview_fps": 29.423221078873524,
+    "jpeg": {
+      "file": "/sdcard/DCIM/Camera/2026-12-01-08-53-29-197.jpg",
+      "size": [
+        4656,
+        3492
+      ],
+      "bytes": 3540361,
+      "fully_decoded": true,
+      "provider_and_app_alive": true
+    },
+    "all_six_phone_component_hashes_match_tracked_prebuilts": true,
+    "kernel_boot_id_unchanged": true
+  }
+}

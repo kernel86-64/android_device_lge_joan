@@ -247,7 +247,28 @@ add constrained high-speed sessions or guarantee sustained requested rates.
 Three 4656x3492 JPEGs decoded fully, including a capture after PHOTO -> VIDEO
 -> PHOTO. The provider survived all captures. A short QHD60 single-Surface
 recording also completed with EOS and decoded fully (~50.85 FPS capture).
-Photo preview is still only about 15.5-15.7 FPS: a measured full-resolution
+Before patch 0014, photo preview was about 15.5-15.7 FPS: a measured full-resolution
 NV12 processing interval was about 63 ms. Gamma/color calibration, residual
 flicker, AF and preview throughput remain unfinished. See
 `camera/spectra180/photo-results-20261201.json` in the device tree.
+
+
+## MMAP input synchronization follow-up (0014, 2026-12-01)
+
+The Simple pipeline explicitly marks only its internally allocated V4L2 MMAP
+capture pool as already synchronized for CPU access. In this kernel,
+vb2_dma_sg_finish() synchronizes before DQBUF and vb2_dma_sg_prepare()
+synchronizes for the device at QBUF. Nv12Processor reads the buffer before
+inputBufferReady requeues it, so repeating the same operations through the
+exported DMA-buf FD added about 37 ms per full-resolution frame. Imported
+RAW/client inputs and unmarked inputs retain explicit DMA-buf sync; output
+write synchronization is unchanged. No kernel cache maintenance is disabled.
+LIBCAMERA_JOAN_FORCE_INPUT_SYNC=1 forces the explicit input path for diagnosis.
+
+Full-resolution photo preview measured 30.01 FPS over 153 frames/5.099 seconds.
+A further 4656x3492 JPEG decoded fully. A live scene -> sensor color bars ->
+scene check confirmed fresh input frames; the test pattern was restored to
+zero. Aperture QHD60 recording averaged 43.15 FPS, with increasing packet PTS
+and full strict decoding, still below sustained 60 FPS. See
+../spectra180/photo-sync-results-20261201.json. Color/gamma and AF remain
+unfinished; these checks do not establish stock-quality image tuning.

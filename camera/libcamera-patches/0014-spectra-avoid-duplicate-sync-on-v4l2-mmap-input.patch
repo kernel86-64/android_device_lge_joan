@@ -1,0 +1,104 @@
+diff --git a/include/libcamera/internal/software_isp/software_isp.h b/include/libcamera/internal/software_isp/software_isp.h
+index 2268b5d..0ff5828 100644
+--- a/include/libcamera/internal/software_isp/software_isp.h
++++ b/include/libcamera/internal/software_isp/software_isp.h
+@@ -75,6 +75,8 @@ public:
+ 	void processStats(const uint32_t frame, const uint32_t bufferId,
+ 			  const ControlList &sensorControls);
+ 
++	void setInputBufferSynchronized(bool synchronized);
++
+ 	int start();
+ 	void stop();
+ 
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index cd6f089..57f0228 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -1842,6 +1842,13 @@ int SimplePipelineHandler::start(Camera *camera, [[maybe_unused]] const ControlL
+ 		return ret;
+ 	}
+ 
++	/* Only the internally allocated MMAP capture pool has its CPU/device
++	 * ownership transitions managed by QBUF/DQBUF. RAW client buffers are
++	 * imported and must retain the processor's explicit DMA-buf sync.
++	 */
++	if (data->swIsp_)
++		data->swIsp_->setInputBufferSynchronized(data->useConversion_ && !data->rawStream_);
++
+ 	video->bufferReady.connect(data, &SimpleCameraData::imageBufferReady);
+ 
+ 	data->delayedCtrls_->reset();
+diff --git a/src/libcamera/software_isp/nv12_processor.cpp b/src/libcamera/software_isp/nv12_processor.cpp
+index 5c16c13..2372ea0 100644
+--- a/src/libcamera/software_isp/nv12_processor.cpp
++++ b/src/libcamera/software_isp/nv12_processor.cpp
+@@ -166,6 +166,14 @@ Nv12Processor::Mapping *Nv12Processor::map(FrameBuffer *buffer, bool write)
+ 	return &inserted.first->second;
+ }
+ 
++void Nv12Processor::setInputBufferSynchronized(bool synchronized)
++{
++	const char *force = utils::secure_getenv("LIBCAMERA_JOAN_FORCE_INPUT_SYNC");
++	inputAlreadySynchronized_ = synchronized && !(force && std::string(force) == "1");
++	LOG(Debayer, Info) << "NV12 input CPU ownership: "
++		<< (inputAlreadySynchronized_ ? "V4L2 queue" : "explicit DMA sync");
++}
++
+ void Nv12Processor::process(uint32_t frame, FrameBuffer *input,
+ 			    std::vector<FrameBuffer *> outputs, const DebayerParams &params)
+ {
+@@ -183,7 +191,13 @@ void Nv12Processor::process(uint32_t frame, FrameBuffer *input,
+ 	auto *in = inputMapping ? inputMapping->map.get() : nullptr;
+ 	if (profile_)
+ 		profileNsec_[7] += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - mark).count();
+-	if (in)
++	/* MMAP capture buffers have completed vb2's finish() synchronization
++	 * before DQBUF. They stay CPU-owned until inputBufferReady requeues
++	 * them, when vb2 prepare() synchronizes for the device. Do not repeat
++	 * those expensive transitions through the exported DMA-buf fd.
++	 * Imported/unmarked input buffers keep explicit synchronization.
++	 */
++	if (in && !inputAlreadySynchronized_)
+ 		for (const SharedFD &fd : inputMapping->syncFds)
+ 			syncers.emplace_back(fd, DmaSyncer::SyncType::Read);
+ 	checkpoint(0);
+diff --git a/src/libcamera/software_isp/nv12_processor.h b/src/libcamera/software_isp/nv12_processor.h
+index d857cbd..0bfa59c 100644
+--- a/src/libcamera/software_isp/nv12_processor.h
++++ b/src/libcamera/software_isp/nv12_processor.h
+@@ -36,6 +36,7 @@ public:
+ 	const SharedFD &getStatsFD() override { return stats_->getStatsFD(); }
+ 	unsigned int frameSize(unsigned int output = 0) override;
+ 	void stop() override;
++	void setInputBufferSynchronized(bool synchronized);
+ 	void setAppliedGains(double red, double blue)
+ 	{
+ 		stats_->setAppliedColourGains(red, blue);
+@@ -60,6 +61,7 @@ private:
+ 	std::map<MappingKey, Mapping> inputMaps_, outputMaps_;
+ 	std::unique_ptr<SwStatsCpu> stats_;
+ 	bool profile_ = false;
++	bool inputAlreadySynchronized_ = false;
+ 	bool wideQhd_ = false;
+ 	uint64_t profileFrames_ = 0;
+ 	std::array<uint64_t, 8> profileNsec_{};
+diff --git a/src/libcamera/software_isp/software_isp.cpp b/src/libcamera/software_isp/software_isp.cpp
+index 9fedf42..08ae8c1 100644
+--- a/src/libcamera/software_isp/software_isp.cpp
++++ b/src/libcamera/software_isp/software_isp.cpp
+@@ -433,6 +433,14 @@ int SoftwareIsp::queueBuffers(uint32_t frame, FrameBuffer *input,
+ 	return 0;
+ }
+ 
++void SoftwareIsp::setInputBufferSynchronized([[maybe_unused]] bool synchronized)
++{
++#ifdef HAVE_JOAN_ISP
++	if (nv12_)
++		nv12_->setInputBufferSynchronized(synchronized);
++#endif
++}
++
+ /**
+  * \brief Starts the Software ISP streaming operation
+  * \return 0 on success, any other value indicates an error
