@@ -459,5 +459,18 @@ certificate as the previous locally built APKs. The compiled RRO contains
 QHD `60|-120` and UHD `-60|-120` filters. Source hashes remained unchanged
 during the build. APK hashes and validation results are recorded in
 [camera/spectra180/aperture-build-results-20261201.json](camera/spectra180/aperture-build-results-20261201.json).
-Installation and recording validation on the phone remain pending; successful
-compilation does not establish sustained 1440p60 in Aperture.
+On-device validation on 2026-12-01: Aperture installed as a data update with
+its existing signing certificate and retained app data. Android rejects data
+updates of this static RRO, so the built overlay APK was temporarily bind-mounted
+from RAM over its vendor path. Reinstalling the target app refreshed the idmap;
+resource lookup confirmed all QHD/UHD filters. The RAM mount is lost on reboot;
+a normal image build includes the same RRO without this testing step.
+
+The encoder now receives 60 FPS and 24 Mbit/s, and camera metadata reports
+[60,60] with 16.663 ms frames. However, the actual 2560x1440 H.264 recording
+contained 352 frames in 11.564 seconds: about 30.44 FPS by packet timestamps,
+with a 30.01 FPS median interval and a 50.122 ms maximum gap. Video decoded
+fully without errors; AAC audio was present and timestamps increased strictly.
+This improves on the earlier ~15.84 FPS result but does not establish sustained
+1440p60 in Aperture. The additional 1600x1200 preview stream remains a candidate
+for further performance investigation, not a proven root cause.

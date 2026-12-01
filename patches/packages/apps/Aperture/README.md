@@ -29,7 +29,9 @@ Validation on 2026-12-01: an incremental SISO APK/RRO build passed, including
 Kotlin compilation and R8. Compiled CameraActivity bytecode contains both
 recorder target FPS API calls. Both generated APKs passed integrity,
 zipalign and signature checks; the compiled RRO contains the expected QHD
-and UHD frame-rate filters. Installation and actual recording tests are
-pending a connection to the phone. Detailed results and artifact SHA-256
+and UHD frame-rate filters. Device installation and recording tests confirmed a 60 FPS / 24 Mbit/s
+encoder configuration, but the actual QHD clip averaged about 30.44 FPS.
+The static RRO was tested with a temporary single-file RAM bind mount,
+since Android rejects its installation as a data update. Detailed results and artifact SHA-256
 hashes are in `camera/spectra180/aperture-build-results-20261201.json` in
 the device tree.

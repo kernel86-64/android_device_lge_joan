@@ -16,7 +16,7 @@
       "bytes": 8351
     }
   },
-  "device_test": "pending ADB connection",
+  "device_test": "installed and QHD recording decoded; 60 FPS encoder configuration, about 30.44 FPS actual",
   "date": "2026-12-01",
   "aperture_base": "479b2f3edff71b4a279fcfd9d5319b772276ce87",
   "device_build_inputs_commit": "4de19376888195889deb86d163c4bc64d561995f",
@@ -46,5 +46,48 @@
     "device/lge/joan/patches/packages/apps/Aperture/0001-allow-auto-video-frame-rate.patch": "a8599179af781a1fd7170610465013616bc01ddc545dc953e1bf8e59bdf3be60",
     "device/lge/joan/patches/packages/apps/Aperture/0002-align-recorder-target-frame-rate-with-camera2.patch": "7744bae812ed7e2dffed9b5037214701407456d21b675ed90d2c553d8b7fc8de",
     "device/lge/joan/overlay-lineage/packages/apps/Aperture/app/src/main/res/values/config.xml": "33eb572f7a6bb97105740f1988e1ffbd0067c5074f5b94ad96d9ef9a0a3bb56c"
+  },
+  "device_results": {
+    "app_install": "adb install -r -t, retained data",
+    "static_overlay_install": "temporary single APK RAM bind mount; target reinstall refreshed idmap",
+    "active_overlay_filters_verified": true,
+    "kernel_rebooted": false,
+    "encoder_configured_fps": 60,
+    "encoder_configured_bitrate": 24000000,
+    "camera_metadata_fps_range": [
+      60,
+      60
+    ],
+    "camera_metadata_frame_duration_ns": 16663000,
+    "recording": {
+      "streams": [
+        {
+          "codec_name": "h264",
+          "codec_type": "video",
+          "width": 2560,
+          "height": 1440,
+          "duration": "11.564089",
+          "nb_frames": "352",
+          "avg_frame_rate": "247500/8131",
+          "bit_rate": "22788714"
+        },
+        {
+          "codec_name": "aac",
+          "codec_type": "audio",
+          "width": null,
+          "height": null,
+          "duration": "11.542290",
+          "nb_frames": "497",
+          "avg_frame_rate": "0/0",
+          "bit_rate": "96050"
+        }
+      ],
+      "video_packets": 352,
+      "packet_span_fps": 30.440212300967843,
+      "median_packet_fps": 30.009302883894616,
+      "max_packet_gap_ms": 50.122,
+      "non_increasing_pts": 0
+    },
+    "strict_full_video_decode": "passed"
   }
 }
