@@ -592,3 +592,10 @@ was killed after reporting memory stalls; a successful regenerated graph is
 not claimed. Separately, the actual product configuration resolved all 787
 copy inputs to existing source files, including the five Venus install inputs.
 Full-image build and cold-boot verification remain necessary.
+
+
+A subsequent read-only check on the phone found that an early Venus probe
+failed with ENOENT before firmware was mounted, leaving the device unbound
+and BIMC sync_state pending. The boot helper now also retries that unbound
+device after checking all firmware parts; modprobe alone would not retry an
+already loaded module. No DDR frequency changes were made for this diagnosis.
