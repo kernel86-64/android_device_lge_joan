@@ -6,6 +6,7 @@
 #
 
 DEVICE_PATH := device/lge/joan
+include $(DEVICE_PATH)/camera/joan-camera-defaults.mk
 
 # The generic ramdisk's /adb_keys is a symlink into /product, which recovery
 # does not mount. Replace it after assembling the recovery ramdisk so this
@@ -64,12 +65,7 @@ $(error JOAN_CAMERA_VIDEO_FPS must be 0, 60, 120 or 240)
 endif
 BOARD_KERNEL_CMDLINE += imx351.video_fps=$(JOAN_CAMERA_VIDEO_FPS)
 endif
-# Additional sensor ROIs stay opt-in until Android recording validation.
-JOAN_CAMERA_QHD60 ?= false
-JOAN_CAMERA_HD240 ?= false
-JOAN_CAMERA_FULL_FOV60 ?= false
-# Wide QHD60 resamples stock 2328x1312; it is not native 2560-pixel detail.
-JOAN_CAMERA_WIDE_QHD ?= false
+# Shared defaults reproduce the tested sensor modes; explicit overrides remain supported.
 ifeq ($(JOAN_CAMERA_WIDE_QHD),true)
 ifeq ($(filter $(JOAN_CAMERA_VIDEO_FPS),60 120 240),)
 $(error JOAN_CAMERA_WIDE_QHD requires JOAN_CAMERA_VIDEO_FPS=60, 120 or 240)

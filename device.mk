@@ -8,6 +8,7 @@
 #
 
 LOCAL_PATH := device/lge/joan
+include $(LOCAL_PATH)/camera/joan-camera-defaults.mk
 
 PRODUCT_SHIPPING_API_LEVEL := 25
 
@@ -90,7 +91,7 @@ PRODUCT_VENDOR_PROPERTIES += ro.sf.lcd_density=560
 # Both MediaRecorder (camera) and screen recording need this surface.
 PRODUCT_VENDOR_PROPERTIES += debug.stagefright.c2inputsurface=-1
 
-# Opt-in until the ported Venus kernel has been booted and validated.
+# Venus encoding is enabled by the shared camera defaults.
 ifeq ($(JOAN_ENABLE_VENUS_CODEC2),true)
 $(call inherit-product, $(LOCAL_PATH)/media/venus/venus.mk)
 endif
