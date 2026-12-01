@@ -107,10 +107,9 @@
     <bool name="config_unplugTurnsOnScreen">true</bool>
 
     <!-- Specifies whether to decouple the auto-suspend state of the device from the display on/off state.
-         Mainline drm/msm unconditionally calls drm_mode_config_helper_suspend() on system suspend,
-         powering down the SW43402 panel. Keep auto-suspend coupled to display state so AOD stays
-         lit while in STATE_DOZE and mem suspend still engages normally when the display is OFF. -->
-    <bool name="config_powerDecoupleAutoSuspendModeFromDisplay">false</bool>
+         panel-lg-sw43402 keeps its command-mode GRAM and rails alive in self-refresh across
+         system mem suspend, so SoC/DPU/DSI can sleep while AOD remains lit. -->
+    <bool name="config_powerDecoupleAutoSuspendModeFromDisplay">true</bool>
 
     <!-- Specifies whether to decouple the interactive state of the device from the display on/off state. -->
     <bool name="config_powerDecoupleInteractiveModeFromDisplay">true</bool>
