@@ -2,7 +2,10 @@
 allow { appdomain surfaceflinger bootanim system_server cameraserver mediaserver mediaswcodec } ion_device:chr_file { r_file_perms ioctl };
 
 # Linux 7.3 memfd_create FMQ MessageQueue (tmpfs)
-allow { surfaceflinger system_server } tmpfs:file rw_file_perms;
+allow { surfaceflinger system_server cameraserver audioserver } tmpfs:file rw_file_perms;
+
+# wpa_supplicant drops privileges from root to wifi:wifi on startup
+allow hal_wifi_supplicant_default self:capability { setuid setgid };
 
 # Mount /mnt/vendor/persist, /vendor/firmware_mnt, and fsck persist in Enforcing
 allow init mnt_vendor_file:dir mounton;
