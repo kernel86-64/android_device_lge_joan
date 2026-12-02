@@ -1,0 +1,2 @@
+# Allow vendor_init to set vendor.joan.* properties
+set_prop(vendor_init, vendor_joan_prop)

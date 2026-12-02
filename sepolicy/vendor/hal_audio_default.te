@@ -1,0 +1,2 @@
+# Audio HAL FMQ memfd_create (tmpfs on Linux 7.3)
+allow hal_audio_default tmpfs:file rw_file_perms;

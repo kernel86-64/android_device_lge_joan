@@ -1,0 +1,2 @@
+# WCN3990 Bluetooth rfkill control
+allow hal_bluetooth_default hci_attach_dev:chr_file rw_file_perms;

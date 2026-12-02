@@ -10,4 +10,5 @@ allow rmtfs rmtfs_mem_device:chr_file rw_file_perms;
 allow rmtfs modem_efs_partition_device:blk_file rw_file_perms;
 allow rmtfs block_device:dir search;
 allow rmtfs self:qipcrtr_socket create_socket_perms_no_ioctl;
+allow rmtfs self:capability net_admin;
 allow rmtfs sysfs:file r_file_perms;

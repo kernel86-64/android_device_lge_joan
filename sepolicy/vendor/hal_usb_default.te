@@ -1,0 +1,2 @@
+# USB HAL reads PMI8998 Type-C power_supply dir
+allow hal_usb_default sysfs_batteryinfo:dir search;
