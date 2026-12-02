@@ -13,7 +13,7 @@
 
   <!-- Bring-up source revisions; Venus remains manual until validated. -->
   <project path="kernel/lge/joan-7.3" name="kernel86-64/android_kernel_lge_joan"
-           remote="github" revision="d4af6ab0b16cd2fe6cc34cc0ae651c7291cf4d64"
+           remote="github" revision="80c7e3c652dac306cfcb8dcb6f307f74fe7b634f"
            upstream="port-7.3-android" />
   <project path="device/lge/joan/modules/ion_legacy" name="kernel86-64/ion_legacy"
            remote="github" revision="a8cade0b419b83bfa1e46e38c21ca68e33c70875"

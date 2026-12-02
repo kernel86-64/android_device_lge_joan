@@ -1,5 +1,5 @@
 diff --git a/src/libcamera/software_isp/nv12_processor.cpp b/src/libcamera/software_isp/nv12_processor.cpp
-index 2372ea0..770cc37 100644
+index 2372ea0..d0af84d 100644
 --- a/src/libcamera/software_isp/nv12_processor.cpp
 +++ b/src/libcamera/software_isp/nv12_processor.cpp
 @@ -39,6 +39,11 @@ Nv12Processor::Nv12Processor(std::unique_ptr<SwStatsCpu> stats, const CameraMana
@@ -24,7 +24,7 @@ index 2372ea0..770cc37 100644
  		if (wideQhd_ && input.size == Size(2328, 1312) && config.size == Size(2560, 1440))
  			LOG(Debayer, Info) << "Wide QHD: sensor 2328x1312, crop "
  				<< state.crop << ", resampled to 2560x1440 (not native QHD)";
-@@ -174,6 +180,131 @@ void Nv12Processor::setInputBufferSynchronized(bool synchronized)
+@@ -174,6 +180,138 @@ void Nv12Processor::setInputBufferSynchronized(bool synchronized)
  		<< (inputAlreadySynchronized_ ? "V4L2 queue" : "explicit DMA sync");
  }
  
@@ -52,11 +52,18 @@ index 2372ea0..770cc37 100644
 +			worker.join();
 +	workers_.clear();
 +	workerStop_ = false;
++	jobGeneration_ = 0;
++	pendingWorkers_ = 0;
++	job_ = {};
 +}
 +
 +void Nv12Processor::workerLoop(unsigned int index)
 +{
-+	uint64_t seen = 0;
++	uint64_t seen;
++	{
++		std::lock_guard<std::mutex> lock(workerMutex_);
++		seen = jobGeneration_;
++	}
 +	for (;;) {
 +		ScaleJob job;
 +		{
@@ -156,7 +163,7 @@ index 2372ea0..770cc37 100644
  void Nv12Processor::process(uint32_t frame, FrameBuffer *input,
  			    std::vector<FrameBuffer *> outputs, const DebayerParams &params)
  {
-@@ -248,10 +379,9 @@ void Nv12Processor::process(uint32_t frame, FrameBuffer *input,
+@@ -248,10 +386,9 @@ void Nv12Processor::process(uint32_t frame, FrameBuffer *input,
  				continue;
  			uint8_t *outY = dst->planes()[0].data();
  			uint8_t *outUV = separate ? dst->planes()[1].data() : outY + dstYSize;
@@ -169,7 +176,7 @@ index 2372ea0..770cc37 100644
  			if (!ret) {
  				metadata.status = input->metadata().status;
  				metadata.planes()[0].bytesused = separate ? dstYSize : dstYSize * 3 / 2;
-@@ -261,11 +391,11 @@ void Nv12Processor::process(uint32_t frame, FrameBuffer *input,
+@@ -261,11 +398,11 @@ void Nv12Processor::process(uint32_t frame, FrameBuffer *input,
  			continue;
  		}
  		if (state.crop.size() != cfg.size) {
@@ -183,7 +190,7 @@ index 2372ea0..770cc37 100644
  				continue;
  			y = state.scaled.data();
  			uv = y + cfg.size.width * cfg.size.height;
-@@ -321,6 +451,7 @@ void Nv12Processor::stop()
+@@ -321,6 +458,7 @@ void Nv12Processor::stop()
  		profileFrames_ = 0;
  		profileNsec_.fill(0);
  	}
