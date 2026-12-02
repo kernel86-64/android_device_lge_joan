@@ -1,4 +1,7 @@
-# joan_graphics_boot / venus boot script runs under vendor_modprobe
+# joan_graphics_boot / venus / remoteproc boot script runs under vendor_modprobe
 allow vendor_modprobe vendor_shell_exec:file entrypoint;
 allow vendor_modprobe vendor_toolbox_exec:file rx_file_perms;
+r_dir_file(vendor_modprobe, firmware_file)
+allow vendor_modprobe sysfs:dir r_dir_perms;
+allow vendor_modprobe sysfs:file rw_file_perms;
 set_prop(vendor_modprobe, vendor_joan_prop)

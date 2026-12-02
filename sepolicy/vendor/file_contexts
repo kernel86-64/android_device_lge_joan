@@ -30,6 +30,7 @@
 /dev/ion                              u:object_r:ion_device:s0
 /dev/qseecom                          u:object_r:tee_device:s0
 /dev/rfkill                           u:object_r:hci_attach_dev:s0
+/dev/sg[0-9]+                         u:object_r:sg_device:s0
 /dev/media[0-9]+                      u:object_r:video_device:s0
 /dev/v4l-subdev[0-9]+                 u:object_r:video_device:s0
 /data/vendor/radio(/.*)?               u:object_r:radio_vendor_data_file:s0

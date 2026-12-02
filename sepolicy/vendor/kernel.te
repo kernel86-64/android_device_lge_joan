@@ -1,3 +1,4 @@
-# Kernel firmware loading from /vendor/firmware and /vendor/firmware_mnt
+# Kernel firmware loading from /vendor/firmware and /vendor/firmware_mnt (vfat uid=1000)
+allow kernel self:capability { dac_override dac_read_search };
 r_dir_file(kernel, firmware_file)
 allow kernel firmware_file:system firmware_load;
