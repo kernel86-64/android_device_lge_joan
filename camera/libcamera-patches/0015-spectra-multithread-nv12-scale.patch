@@ -1,5 +1,5 @@
 diff --git a/src/libcamera/software_isp/nv12_processor.cpp b/src/libcamera/software_isp/nv12_processor.cpp
-index 2372ea0..d0af84d 100644
+index 2372ea0..50ce1ce 100644
 --- a/src/libcamera/software_isp/nv12_processor.cpp
 +++ b/src/libcamera/software_isp/nv12_processor.cpp
 @@ -39,6 +39,11 @@ Nv12Processor::Nv12Processor(std::unique_ptr<SwStatsCpu> stats, const CameraMana
@@ -59,11 +59,11 @@ index 2372ea0..d0af84d 100644
 +
 +void Nv12Processor::workerLoop(unsigned int index)
 +{
-+	uint64_t seen;
-+	{
-+		std::lock_guard<std::mutex> lock(workerMutex_);
-+		seen = jobGeneration_;
-+	}
++	/* stopWorkers() resets jobGeneration_ to 0 after joining all threads,
++	 * so newly spawned workers must start at seen = 0 to never miss the
++	 * first job dispatched right after ensureWorkers().
++	 */
++	uint64_t seen = 0;
 +	for (;;) {
 +		ScaleJob job;
 +		{
