@@ -341,7 +341,8 @@ PRODUCT_PACKAGES += \
     libhidlmemory.vendor \
     libbinder.vendor \
     libcrypto.vendor \
-    libcrypto_shim.vendor
+    libcrypto_shim.vendor \
+    libprotobuf-cpp-lite-3.9.1-vendorcompat
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/widevine/widevine.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/widevine.rc
 
