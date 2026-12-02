@@ -43,7 +43,6 @@ BOARD_KERNEL_CMDLINE := \
     androidboot.hardware=joan \
     androidboot.boot_devices=soc@0/1da4000.ufshc \
     androidboot.super_partition=system \
-    androidboot.selinux=permissive \
     firmware_class.path=/vendor/firmware \
     loop.max_part=7 \
     msm.separate_gpu_kms=1 \

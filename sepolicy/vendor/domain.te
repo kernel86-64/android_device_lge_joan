@@ -1,0 +1,2 @@
+# Legacy /dev/ion (msm8998 Gralloc/Adreno) ioctl access for graphics & media
+allow { appdomain surfaceflinger bootanim system_server cameraserver mediaserver mediaswcodec } ion_device:chr_file { r_file_perms ioctl };

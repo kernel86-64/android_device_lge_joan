@@ -1,0 +1,4 @@
+# joan_graphics_boot / venus boot script runs under vendor_modprobe
+allow vendor_modprobe vendor_shell_exec:file entrypoint;
+allow vendor_modprobe vendor_toolbox_exec:file rx_file_perms;
+set_prop(vendor_modprobe, vendor_joan_prop)

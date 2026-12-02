@@ -1,6 +1,7 @@
 # libperfmgr CPU/GPU frequency scaling & ADPF thread scheduling
+typeattribute hal_power_default mlstrustedsubject;
 allow hal_power_default self:capability sys_nice;
-allow hal_power_default { surfaceflinger platform_app priv_app system_app untrusted_app_all }:process setsched;
+allow hal_power_default { appdomain surfaceflinger system_server hal_graphics_composer_default }:process { getsched setsched };
 allow hal_power_default sysfs_kgsl_devfreq:dir r_dir_perms;
 allow hal_power_default sysfs_kgsl_devfreq:file rw_file_perms;
 allow hal_power_default sysfs_devices_system_cpu:file rw_file_perms;

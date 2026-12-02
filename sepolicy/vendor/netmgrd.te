@@ -9,3 +9,5 @@ allow netmgrd self:netlink_route_socket { create_socket_perms_no_ioctl nlmsg_wri
 binder_use(netmgrd)
 binder_call(netmgrd, system_suspend_server)
 allow netmgrd hal_system_suspend_service:service_manager find;
+hwbinder_use(netmgrd)
+get_prop(netmgrd, hwservicemanager_prop)
