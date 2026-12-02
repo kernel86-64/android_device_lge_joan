@@ -1,2 +1,9 @@
 # Legacy /dev/ion (msm8998 Gralloc/Adreno) ioctl access for graphics & media
 allow { appdomain surfaceflinger bootanim system_server cameraserver mediaserver mediaswcodec } ion_device:chr_file { r_file_perms ioctl };
+
+# Linux 7.3 memfd_create FMQ MessageQueue (tmpfs)
+allow { surfaceflinger system_server } tmpfs:file rw_file_perms;
+
+# Mount /mnt/vendor/persist and fsck persist partition in Enforcing
+allow init mnt_vendor_file:dir mounton;
+allow fsck persist_block_device:blk_file rw_file_perms;

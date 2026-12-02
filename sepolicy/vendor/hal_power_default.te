@@ -8,3 +8,4 @@ allow hal_power_default sysfs_devices_system_cpu:file rw_file_perms;
 allow hal_power_default tmpfs:file rw_file_perms;
 set_prop(hal_power_default, vendor_joan_prop)
 hal_client_domain(hal_power_default, hal_thermal)
+allow servicemanager hal_power_default:binder call;
