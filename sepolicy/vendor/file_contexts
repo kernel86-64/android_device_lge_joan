@@ -11,10 +11,8 @@
 /dev/block/platform/soc@0/1da4000\.ufshc/by-name/userdata     u:object_r:userdata_block_device:s0
 /dev/block/platform/soc@0/1da4000\.ufshc/by-name/persist      u:object_r:persist_block_device:s0
 /dev/block/zram0                                              u:object_r:swap_block_device:s0
-/vendor/firmware_mnt(/.*)?            u:object_r:firmware_file:s0
 /mnt/vendor/persist(/.*)?             u:object_r:mnt_vendor_file:s0
 /data/vendor/tmp/tqftpserv(/.*)?          u:object_r:tqftpserv_data_file:s0
-/vendor/firmware(/.*)?                u:object_r:firmware_file:s0
 /vendor/bin/joan_btaddr                u:object_r:joan_btaddr_exec:s0
 /vendor/bin/hw/android\.hardware\.vibrator-service\.joan u:object_r:hal_vibrator_default_exec:s0
 /dev/pn54x                            u:object_r:nfc_device:s0
@@ -43,7 +41,7 @@
 /vendor/bin/hw/android\.hardware\.composer\.hwc3-service\.drm_joan u:object_r:hal_graphics_composer_default_exec:s0
 /vendor/bin/sns-reg                    u:object_r:joan_sns_reg_exec:s0
 /vendor/bin/qseecomd                   u:object_r:tee_exec:s0
-/data/fpc(/.*)?                        u:object_r:fpc_data_file:s0
+/data/vendor/fpc(/.*)?                 u:object_r:fpc_data_file:s0
 /data/vendor/mediadrm(/.*)?            u:object_r:mediadrm_vendor_data_file:s0
 
 # Same-process HALs (Adreno 540 KGSL + Gralloc)

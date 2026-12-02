@@ -1,3 +1,4 @@
 # Kernel firmware loading from /vendor/firmware and /vendor/firmware_mnt
 r_dir_file(kernel, firmware_file)
-allow kernel firmware_file:system firmware_load;
+r_dir_file(kernel, vendor_file)
+allow kernel { firmware_file vendor_file }:system firmware_load;
