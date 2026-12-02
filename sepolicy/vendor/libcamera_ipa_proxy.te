@@ -1,0 +1,23 @@
+# Dedicated domain for libcamera isolated IPA proxy (/vendor/bin/libcamera/softisp_ipa_proxy)
+# Required because hal_camera_server has a neverallow on execute_no_trans.
+type libcamera_ipa_proxy, domain;
+type libcamera_ipa_proxy_exec, exec_type, vendor_file_type, file_type;
+
+domain_auto_trans(hal_camera_default, libcamera_ipa_proxy_exec, libcamera_ipa_proxy)
+
+# IPC & shared buffers with hal_camera_default
+allow libcamera_ipa_proxy hal_camera_default:fd use;
+allow libcamera_ipa_proxy hal_camera_default:unix_stream_socket { read write getattr getopt setopt shutdown };
+allow libcamera_ipa_proxy hal_camera_default:unix_dgram_socket { read write getattr getopt setopt shutdown };
+allow libcamera_ipa_proxy hal_camera_default:fifo_file { read write getattr };
+allow libcamera_ipa_proxy hal_camera_default:process sigchld;
+allow hal_camera_default libcamera_ipa_proxy:process { signal sigkill sigstop };
+allow hal_camera_default libcamera_ipa_proxy:fd use;
+
+# Shared memfd/ION buffers & libcamera IPA plugins/configs
+allow libcamera_ipa_proxy tmpfs:file rw_file_perms;
+allow libcamera_ipa_proxy ion_device:chr_file rw_file_perms;
+allow libcamera_ipa_proxy vendor_file:dir r_dir_perms;
+allow libcamera_ipa_proxy vendor_file:file { r_file_perms map execute };
+allow libcamera_ipa_proxy vendor_configs_file:dir r_dir_perms;
+allow libcamera_ipa_proxy vendor_configs_file:file r_file_perms;

@@ -5,8 +5,7 @@ init_daemon_domain(tqftpserv)
 type tqftpserv_data_file, file_type, data_file_type;
 
 allow tqftpserv self:qipcrtr_socket create_socket_perms_no_ioctl;
-allow tqftpserv firmware_file:dir r_dir_perms;
-allow tqftpserv firmware_file:file r_file_perms;
+r_dir_file(tqftpserv, firmware_file)
 allow tqftpserv sysfs:dir r_dir_perms;
 allow tqftpserv sysfs:file r_file_perms;
 r_dir_file(tqftpserv, sysfs_joan_sensors)
