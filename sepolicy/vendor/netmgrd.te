@@ -11,3 +11,4 @@ binder_call(netmgrd, system_suspend_server)
 allow netmgrd hal_system_suspend_service:service_manager find;
 hwbinder_use(netmgrd)
 get_prop(netmgrd, hwservicemanager_prop)
+allow netmgrd sysfs:file r_file_perms;

@@ -3,3 +3,4 @@ allow rild self:qipcrtr_socket create_socket_perms_no_ioctl;
 allow rild radio_vendor_data_file:dir create_dir_perms;
 allow rild radio_vendor_data_file:file { create_file_perms lock };
 allow rild netmgrd:unix_stream_socket connectto;
+set_prop(rild, vendor_joan_prop)

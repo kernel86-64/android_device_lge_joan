@@ -1,2 +1,4 @@
-vendor.joan.     u:object_r:vendor_joan_prop:s0
-vendor.powerhal. u:object_r:vendor_joan_prop:s0
+vendor.joan.          u:object_r:vendor_joan_prop:s0
+vendor.powerhal.      u:object_r:vendor_joan_prop:s0
+vendor.radio.         u:object_r:vendor_joan_prop:s0
+persist.vendor.radio. u:object_r:vendor_joan_prop:s0
