@@ -9,6 +9,7 @@ allow hal_camera_default sysfs:file r_file_perms;
 allow hal_camera_default video_device:chr_file { rw_file_perms lock };
 allow hal_camera_default ion_device:chr_file rw_file_perms;
 allow hal_camera_default tmpfs:file rw_file_perms;
+allow hal_camera_default self:user_namespace create;
 get_prop(hal_camera_default, vendor_joan_prop)
 allow hal_camera_default sysfs_joan_tof:dir r_dir_perms;
 allow hal_camera_default sysfs_joan_tof:file r_file_perms;
