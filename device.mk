@@ -340,7 +340,8 @@ PRODUCT_PACKAGES += \
     android.hidl.memory@1.0.vendor \
     libhidlmemory.vendor \
     libbinder.vendor \
-    libcrypto.vendor
+    libcrypto.vendor \
+    libcrypto_shim.vendor
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/widevine/widevine.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/widevine.rc
 
