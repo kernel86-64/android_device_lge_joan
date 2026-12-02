@@ -52,12 +52,17 @@ if ! grep -q ' /vendor/firmware_mnt ' /proc/mounts; then
 fi
 
 echo "=== remoteproc bring-up at $(up)"
+# Wait only for the filesystem daemons (rmtfs + tqftpserv) instead of stalling
+# until sys.boot_completed + 10s, so modem/ADSP/Wi-Fi come up during boot.
 n=0
-while [ "$(getprop sys.boot_completed)" != 1 ] && [ "$n" -lt 240 ]; do
-	sleep 1
+while [ "$n" -lt 60 ]; do
+	if [ "$(getprop init.svc.rmtfs)" = running ] &&
+	   [ "$(getprop init.svc.tqftpserv)" = running ]; then
+		break
+	fi
+	sleep 0.5
 	n=$((n + 1))
 done
-sleep 10
 if [ "$(getprop init.svc.rmtfs)" != running ] ||
    [ "$(getprop init.svc.tqftpserv)" != running ]; then
 	echo "filesystem services unavailable; leaving remote processors offline"
@@ -80,7 +85,13 @@ start_modem() {
 publish_wlan() {
 	wait_wlan || return 1
 	setprop vendor.joan.wlan.ready 1
-	sleep 2
+	# Wait for framework before querying Settings / cmd wifi.
+	n=0
+	while [ "$(getprop sys.boot_completed)" != 1 ] && [ "$n" -lt 120 ]; do
+		sleep 1
+		n=$((n + 1))
+	done
+	sleep 1
 	case "$(settings get global wifi_on)" in
 		1|2) timeout -k 2 15 cmd wifi set-wifi-enabled enabled ||
 			echo "Wi-Fi saved-state handoff failed; see framework logs" ;;
