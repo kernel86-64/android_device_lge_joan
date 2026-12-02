@@ -4,6 +4,8 @@ allow { appdomain surfaceflinger bootanim system_server cameraserver mediaserver
 # Linux 7.3 memfd_create FMQ MessageQueue (tmpfs)
 allow { surfaceflinger system_server cameraserver audioserver } tmpfs:file rw_file_perms;
 allow appdomain { cameraserver_tmpfs tmpfs }:file { read write getattr map };
+typeattribute cameraserver_tmpfs mlstrustedobject;
+typeattribute tmpfs mlstrustedobject;
 
 # wpa_supplicant drops privileges from root to wifi:wifi on startup
 allow hal_wifi_supplicant_default self:capability { setuid setgid };
