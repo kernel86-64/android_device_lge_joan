@@ -1,0 +1,3 @@
+# TrustZone qseecom + ION for Gatekeeper
+allow hal_gatekeeper_default tee_device:chr_file rw_file_perms;
+allow hal_gatekeeper_default ion_device:chr_file rw_file_perms;

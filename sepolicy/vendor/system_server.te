@@ -1,0 +1,2 @@
+# Allow UsbDeviceManager to read UDC state
+allow system_server sysfs_joan_udc_state:file r_file_perms;

@@ -1,0 +1,5 @@
+# FPC1020 fingerprint HAL: qseecom + ION + sysfs IRQ/wakeup
+allow hal_fingerprint_default tee_device:chr_file rw_file_perms;
+allow hal_fingerprint_default ion_device:chr_file rw_file_perms;
+allow hal_fingerprint_default sysfs_joan_fpc:dir r_dir_perms;
+allow hal_fingerprint_default sysfs_joan_fpc:file rw_file_perms;

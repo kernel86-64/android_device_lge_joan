@@ -1,3 +1,10 @@
 # The libcamera HAL drives the rear flash LED (torch and capture flash).
 allow hal_camera_default sysfs_joan_torch:dir r_dir_perms;
 allow hal_camera_default sysfs_joan_torch:file rw_file_perms;
+allow hal_camera_default sysfs_leds:dir search;
+
+# V4L2 media/subdev nodes & VL53L0X laser AF sensor
+allow hal_camera_default video_device:chr_file { rw_file_perms lock };
+allow hal_camera_default ion_device:chr_file rw_file_perms;
+allow hal_camera_default sysfs_joan_tof:dir r_dir_perms;
+allow hal_camera_default sysfs_joan_tof:file r_file_perms;

@@ -1,3 +1,22 @@
 # PMI8998 rear LED, addressed by the mainline SPMI platform bus.
 genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-03/800f000.spmi:pmic@3:led-controller@d300/leds u:object_r:sysfs_joan_torch:s0
 genfscon sysfs /devices/platform/soc@0/a800000.usb/udc/a800000.usb/state u:object_r:sysfs_joan_udc_state:s0
+
+# PMI8998 battery fuel-gauge & charger power_supply
+genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-02/800f000.spmi:pmic@2:fuel-gauge@4000/power_supply u:object_r:sysfs_batteryinfo:s0
+genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-02/800f000.spmi:pmic@2:charger@1000/power_supply u:object_r:sysfs_batteryinfo:s0
+
+# SLPI QCOM Sensor Manager IIO devices
+genfscon sysfs /devices/platform/soc@0/5800000.remoteproc/remoteproc/remoteproc0 u:object_r:sysfs_joan_sensors:s0
+
+# VL53L0X laser autofocus ToF sensor (IIO)
+genfscon sysfs /devices/platform/soc@0/ca0c000.cci/i2c-0/0-0029 u:object_r:sysfs_joan_tof:s0
+
+# Adreno 540 GPU devfreq (libperfmgr)
+genfscon sysfs /devices/platform/soc@0/5000000.gpu/devfreq u:object_r:sysfs_kgsl_devfreq:s0
+
+# FPC1020 fingerprint sysfs
+genfscon sysfs /devices/virtual/input/lge_fingerprint u:object_r:sysfs_joan_fpc:s0
+
+# Thermal wakeup source
+genfscon sysfs /devices/platform/soc@0/10ae000.thermal/wakeup u:object_r:sysfs_wakeup:s0
