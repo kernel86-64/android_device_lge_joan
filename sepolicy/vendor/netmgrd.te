@@ -10,7 +10,7 @@ allowxperm netmgrd self:netlink_route_socket nlmsg priv_route_socket_nlmsgs;
 allow netmgrd proc_net:file rw_file_perms;
 allow netmgrd self:netlink_generic_socket create_socket_perms_no_ioctl;
 allow netmgrd self:udp_socket create_socket_perms;
-allowxperm netmgrd self:udp_socket ioctl { 0x89f0-0x89ff };
+allowxperm netmgrd self:udp_socket ioctl { priv_sock_ioctls unpriv_sock_ioctls 0x89f0-0x89ff };
 binder_use(netmgrd)
 binder_call(netmgrd, system_suspend_server)
 allow netmgrd hal_system_suspend_service:service_manager find;
