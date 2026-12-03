@@ -7,8 +7,30 @@ eventfd2: 1
 getcwd: 1
 pselect6: 1
 sysinfo: 1
-# FD duplication/nonblocking flags and libc/libchrome runtime queries.
+# FD duplication/nonblocking flags and libc/libchrome/libdmabufheap runtime queries.
 fcntl: 1
+dup3: 1
 clock_nanosleep: 1
+clock_getres: 1
 sched_getaffinity: 1
+sched_setaffinity: 1
+sched_getscheduler: 1
+sched_setscheduler: 1
+sched_getparam: 1
+sched_setparam: 1
 prlimit64: 1
+fsetxattr: 1
+statx: 1
+faccessat2: 1
+setsockopt: 1
+getsockopt: 1
+sendmsg: 1
+recvfrom: 1
+socketpair: 1
+shutdown: 1
+fsync: 1
+fdatasync: 1
+uname: 1
+getppid: 1
+rseq: 1
+clone3: 1
