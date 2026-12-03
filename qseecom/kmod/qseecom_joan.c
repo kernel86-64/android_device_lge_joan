@@ -703,7 +703,14 @@ static int qsee_ioctl_get_version(void __user *argp)
 
 	if (copy_from_user(&req, argp, sizeof(req)))
 		return -EFAULT;
-	req.qseos_version = qsee_version;
+	/*
+	 * Downstream qseecom returns QSEOS_VERSION_14 (0x14) from
+	 * QSEECOM_IOCTL_GET_QSEOS_VERSION_REQ, not the raw QSEE SCM version
+	 * (0x1001000). libQSEEComAPI compares handle->qseos_version == 0x14
+	 * in QSEECom_receive_req() and skips copying the listener request
+	 * buffer if it does not match 0x14, breaking libdrmfs (0xa) loads.
+	 */
+	req.qseos_version = 0x14;
 	if (copy_to_user(argp, &req, sizeof(req)))
 		return -EFAULT;
 	return 0;
