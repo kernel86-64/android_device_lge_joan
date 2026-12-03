@@ -157,9 +157,7 @@ PRODUCT_VENDOR_PROPERTIES += \
     ro.vendor.hwc.use_overlay_planes=1 \
     debug.hwui.renderer=skiagl \
     debug.renderengine.backend=skiaglthreaded \
-    ro.surface_flinger.max_frame_buffer_acquired_buffers=3 \
-    ro.surface_flinger.supports_background_blur=1 \
-    persist.sys.sf.disable_blurs=0
+    ro.surface_flinger.max_frame_buffer_acquired_buffers=3
 
 PRODUCT_SYSTEM_PROPERTIES += \
     debug.hwui.use_hint_manager=true \
