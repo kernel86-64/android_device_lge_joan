@@ -179,7 +179,7 @@ class JoanSession : public BnSession {
           cb_(std::move(cb)),
           dev_(dev) {
         std::string store =
-                "/data/system/users/" + std::to_string(user_id_) + "/fpdata";
+                "/data/vendor_de/" + std::to_string(user_id_) + "/fpdata";
         mkdir(store.c_str(), 0700);
         if (dev_ && dev_->set_active_group) {
             int rc = dev_->set_active_group(
