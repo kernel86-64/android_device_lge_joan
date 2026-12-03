@@ -9,6 +9,7 @@ typeattribute cameraserver_tmpfs mlstrustedobject;
 typeattribute tmpfs mlstrustedobject;
 
 # Venus V4L2 Codec2 HAL (mediacodec)
+allow mediacodec device:dir r_dir_perms;
 allow mediacodec video_device:chr_file rw_file_perms;
 allow mediacodec sysfs:dir r_dir_perms;
 allow mediacodec sysfs:file r_file_perms;

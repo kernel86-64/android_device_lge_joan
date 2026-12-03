@@ -6,6 +6,8 @@ net_domain(netmgrd)
 allow netmgrd self:qipcrtr_socket create_socket_perms_no_ioctl;
 allow netmgrd self:capability { net_admin net_raw setuid setgid };
 allow netmgrd self:netlink_route_socket { create_socket_perms_no_ioctl nlmsg_write };
+allowxperm netmgrd self:netlink_route_socket nlmsg priv_route_socket_nlmsgs;
+allow netmgrd proc_net:file rw_file_perms;
 allow netmgrd self:netlink_generic_socket create_socket_perms_no_ioctl;
 allow netmgrd self:udp_socket create_socket_perms;
 allowxperm netmgrd self:udp_socket ioctl { 0x89f0-0x89ff };
