@@ -1,139 +1,33 @@
+From: kernel86-64 <87580651+kernel86-64@users.noreply.github.com>
+Subject: [PATCH] v4l2: avoid null read views in dequeueOutputBuffer
+
+Apply only the read-view lifetime/error handling changes on top of patches
+0001-0005, without repeating their MMAP and DMA synchronization changes.
+This preserves the existing runtime source while making the series replayable.
+
+---
 diff --git a/v4l2/V4L2Encoder.cpp b/v4l2/V4L2Encoder.cpp
-index 730827c..05d970a 100644
 --- a/v4l2/V4L2Encoder.cpp
 +++ b/v4l2/V4L2Encoder.cpp
-@@ -8,12 +8,17 @@
- #include <v4l2_codec2/v4l2/V4L2Encoder.h>
- 
- #include <stdint.h>
-+#include <cerrno>
-+#include <cstring>
-+#include <linux/dma-buf.h>
-+#include <sys/ioctl.h>
- #include <optional>
- #include <vector>
- 
- #include <base/bind.h>
- #include <base/files/scoped_file.h>
- #include <base/memory/ptr_util.h>
-+#include <cutils/properties.h>
- #include <log/log.h>
- #include <ui/Rect.h>
- 
-@@ -26,6 +31,35 @@ namespace android {
- 
- namespace {
- 
-+// Keep hardware capture buffers in a permanent MMAP ring; return only a
-+// small CPU-owned copy of each compressed packet to Codec2.
-+bool useMmapOutput() {
-+    static const bool enabled =
-+            property_get_bool("vendor.v4l2_codec2.encoder.mmap_output", false);
-+    return enabled;
-+}
-+
-+// C2DmaBufAllocation maps CPU views without performing DMA cache ownership
-+// transitions. vb2 also skips those transitions for imported DMA buffers.
-+// Keep the encoded allocation alive until this CPU-read scope has ended.
-+class ScopedBitstreamRead {
-+public:
-+    explicit ScopedBitstreamRead(int fd) : mFd(fd), mValid(sync(DMA_BUF_SYNC_START)) {}
-+    ~ScopedBitstreamRead() { if (mValid) sync(DMA_BUF_SYNC_END); }
-+    bool valid() const { return mValid; }
-+private:
-+    bool sync(uint64_t step) {
-+        dma_buf_sync access = {DMA_BUF_SYNC_READ | step};
-+        int result;
-+        do { result = ioctl(mFd, DMA_BUF_IOCTL_SYNC, &access); }
-+        while (result < 0 && (errno == EINTR || errno == EAGAIN));
-+        if (result < 0) ALOGE("Bitstream CPU cache sync failed: %s", strerror(errno));
-+        return result == 0;
-+    }
-+    int mFd;
-+    bool mValid;
-+};
-+
- // The maximum size for output buffer, which is chosen empirically for a 1080p video.
- constexpr size_t kMaxBitstreamBufferSizeInBytes = 2 * 1024 * 1024;  // 2MB
- // The frame size for 1080p (FHD) video in pixels.
-@@ -796,7 +830,9 @@ bool V4L2Encoder::enqueueInputBuffer(std::unique_ptr<InputFrame> frame) {
-         buffer->setPlaneDataOffset(0, planes[0].mOffset);
-         bytesUsed += planes[0].mOffset;
-         // Workaround: filling length should not be needed. This is a bug of videobuf2 library.
--        buffer->setPlaneSize(0, bytesUsed);
-+        // REQBUFS may round the imported allocation up beyond the coded
-+        // pixel payload. Preserve QUERYBUF's minimum length in DMABUF QBUF.
-+        buffer->setPlaneSize(0, std::max(bytesUsed, buffer->getPlaneSize(0)));
-         buffer->setPlaneBytesUsed(0, bytesUsed);
-         // We only have one memory plane so we shall submit only one FD. The others are duplicates
-         // of the first one anyway.
-@@ -832,6 +868,17 @@ bool V4L2Encoder::enqueueOutputBuffer() {
+@@ -985,6 +985,7 @@
      }
  
      std::unique_ptr<BitstreamBuffer> bitstreamBuffer;
-+    // Firmware may raise the minimum allocation during REQBUFS after G_FMT.
-+    // QUERYBUF is authoritative for the size passed back in a DMABUF QBUF.
-+    mOutputBufferSize = std::max(mOutputBufferSize,
-+                                static_cast<uint32_t>(buffer->getPlaneSize(0)));
-+    if (useMmapOutput()) {
-+        if (!std::move(*buffer).queueMMap()) {
-+            onError();
-+            return false;
-+        }
-+        return true;
-+    }
-     mFetchOutputBufferCb.Run(mOutputBufferSize, &bitstreamBuffer);
-     if (!bitstreamBuffer) {
-         ALOGE("Failed to fetch output block");
-@@ -931,15 +978,44 @@ bool V4L2Encoder::dequeueOutputBuffer() {
-           ", bufferId: %zu, data size: %zu, EOS: %d)",
-           timestamp.InMicroseconds(), buffer->bufferId(), encodedDataSize, buffer->isLast());
- 
--    if (!mOutputBuffers[buffer->bufferId()]) {
-+    if (!useMmapOutput() && !mOutputBuffers[buffer->bufferId()]) {
-         ALOGE("Failed to find output block associated with output buffer");
-         onError();
-         return false;
-     }
- 
--    std::unique_ptr<BitstreamBuffer> bitstreamBuffer =
--            std::move(mOutputBuffers[buffer->bufferId()]);
-+    std::unique_ptr<BitstreamBuffer> bitstreamBuffer;
 +    const uint8_t* mmapData = nullptr;
-+    if (useMmapOutput() && encodedDataSize) {
-+        const uint8_t* source = static_cast<const uint8_t*>(buffer->getPlaneMapping(0));
-+        const size_t offset = buffer->getPlaneDataOffset(0);
-+        if (!source || offset > mOutputBufferSize ||
-+            encodedDataSize > mOutputBufferSize - offset) {
-+            onError();
-+            return false;
-+        }
-+        mFetchOutputBufferCb.Run(encodedDataSize, &bitstreamBuffer);
-+        if (!bitstreamBuffer) {
-+            onError();
-+            return false;
-+        }
-+        C2WriteView view = bitstreamBuffer->dmabuf->map().get();
-+        if (view.error() != C2_OK || view.size() < encodedDataSize) {
-+            onError();
-+            return false;
-+        }
+     if (useMmapOutput() && encodedDataSize) {
+         const uint8_t* source = static_cast<const uint8_t*>(buffer->getPlaneMapping(0));
+         const size_t offset = buffer->getPlaneDataOffset(0);
+@@ -1003,7 +1004,8 @@
+             onError();
+             return false;
+         }
+-        memcpy(view.data(), source + offset, encodedDataSize);
 +        mmapData = source + offset;
 +        memcpy(view.data(), mmapData, encodedDataSize);
-+    } else if (!useMmapOutput()) {
-+        bitstreamBuffer = std::move(mOutputBuffers[buffer->bufferId()]);
-+    }
-     if (encodedDataSize > 0) {
-+        auto heldBlock = bitstreamBuffer->dmabuf;
-+        ScopedBitstreamRead cpuRead(heldBlock->handle()->data[0]);
-+        if (!cpuRead.valid()) {
-+            onError();
-+            return false;
-+        }
-         if (!mInjectParamsBeforeIDR) {
-             // No need to inject SPS or PPS before IDR frames, we can just return the buffer as-is.
-             mOutputBufferDoneCb.Run(encodedDataSize, timestamp.InMicroseconds(),
-@@ -947,23 +1023,39 @@ bool V4L2Encoder::dequeueOutputBuffer() {
+     } else if (!useMmapOutput()) {
+         bitstreamBuffer = std::move(mOutputBuffers[buffer->bufferId()]);
+     }
+@@ -1021,19 +1023,32 @@
          } else if (!buffer->isKeyframe()) {
              // We need to inject SPS and PPS before IDR frames, but this frame is not a key frame.
              // We can return the buffer as-is, but need to update our SPS and PPS cache if required.
@@ -173,15 +67,7 @@ index 730827c..05d970a 100644
  
              // Allocate a new buffer to copy the data with prepended SPS and PPS into.
              std::unique_ptr<BitstreamBuffer> prependedBitstreamBuffer;
--            mFetchOutputBufferCb.Run(mOutputBufferSize, &prependedBitstreamBuffer);
-+            size_t prependSize = useMmapOutput()
-+                    ? encodedDataSize + mCachedSPS.size() + mCachedPPS.size() + 16
-+                    : mOutputBufferSize;
-+            mFetchOutputBufferCb.Run(prependSize, &prependedBitstreamBuffer);
-             if (!prependedBitstreamBuffer) {
-                 ALOGE("Failed to fetch output block");
-                 onError();
-@@ -972,8 +1064,11 @@ bool V4L2Encoder::dequeueOutputBuffer() {
+@@ -1049,8 +1064,11 @@
              C2WriteView writeView = prependedBitstreamBuffer->dmabuf->map().get();
  
              // If there is not enough space in the output buffer just return the original buffer.
@@ -195,13 +81,3 @@ index 730827c..05d970a 100644
              if (newSize > 0) {
                  mOutputBufferDoneCb.Run(newSize, timestamp.InMicroseconds(), buffer->isKeyframe(),
                                          std::move(prependedBitstreamBuffer));
-@@ -1030,7 +1125,8 @@ bool V4L2Encoder::createOutputBuffers() {
- 
-     // No memory is allocated here, we just generate a list of buffers on the output queue, which
-     // will hold memory handles to the real buffers.
--    if (mOutputQueue->allocateBuffers(kOutputBufferCount, V4L2_MEMORY_DMABUF) <
-+    if (mOutputQueue->allocateBuffers(kOutputBufferCount,
-+                                      useMmapOutput() ? V4L2_MEMORY_MMAP : V4L2_MEMORY_DMABUF) <
-         kOutputBufferCount) {
-         ALOGE("Failed to create V4L2 output buffers.");
-         return false;

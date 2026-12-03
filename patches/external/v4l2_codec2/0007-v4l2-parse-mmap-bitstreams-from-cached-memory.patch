@@ -1,0 +1,37 @@
+From: kernel86-64 <87580651+kernel86-64@users.noreply.github.com>
+Subject: [PATCH] v4l2: parse MMAP bitstreams from cached CPU memory
+
+Venus maps its permanent MMAP output ring as uncached device memory.
+NalParser's byte-wise start-code searches on that ring serialize encoder
+servicing. Copy the used bytes once into cached CPU storage before parsing;
+keep that storage alive independently of Codec2 mappings and callbacks.
+
+RAM testing on joan restored native camera/Codec2 capture from about
+42/22 FPS to 60/30 FPS at 1080p60/4K30 without enlarging the queues.
+
+---
+diff --git a/v4l2/V4L2Encoder.cpp b/v4l2/V4L2Encoder.cpp
+--- a/v4l2/V4L2Encoder.cpp
++++ b/v4l2/V4L2Encoder.cpp
+@@ -986,6 +986,7 @@
+ 
+     std::unique_ptr<BitstreamBuffer> bitstreamBuffer;
+     const uint8_t* mmapData = nullptr;
++    std::vector<uint8_t> cachedBitstream;
+     if (useMmapOutput() && encodedDataSize) {
+         const uint8_t* source = static_cast<const uint8_t*>(buffer->getPlaneMapping(0));
+         const size_t offset = buffer->getPlaneDataOffset(0);
+@@ -1004,7 +1005,12 @@
+             onError();
+             return false;
+         }
+-        mmapData = source + offset;
++        // The MMAP ring is uncached device memory on Venus. Copy it once
++        // before the NAL parser's byte-wise searches, and keep that cached
++        // storage alive independently of Codec2 mapping/callback lifetimes.
++        cachedBitstream.resize(encodedDataSize);
++        memcpy(cachedBitstream.data(), source + offset, encodedDataSize);
++        mmapData = cachedBitstream.data();
+         memcpy(view.data(), mmapData, encodedDataSize);
+     } else if (!useMmapOutput()) {
+         bitstreamBuffer = std::move(mOutputBuffers[buffer->bufferId()]);
