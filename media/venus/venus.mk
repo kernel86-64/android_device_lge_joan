@@ -21,5 +21,5 @@ PRODUCT_VENDOR_PROPERTIES += \
     vendor.v4l2_codec2.encoder.fixed_framerate=1 \
     vendor.v4l2_codec2.encoder.mmap_output=1 \
     ro.vendor.v4l2_codec2.decode_concurrent_instances=1 \
-    ro.vendor.v4l2_codec2.encode_concurrent_instances=1 \
+    ro.vendor.v4l2_codec2.encode_concurrent_instances=4 \
     debug.stagefright.c2-poolmask=0xfc0000
