@@ -19,6 +19,16 @@ fi
 
 MODDIR="/vendor/lib/modules"
 
+# Bind-mount the device's own /vendor/firmware_mnt/image (modem partition) over
+# /vendor/firmware/qcom/msm8998/joan so every V30 variant loads its own signed
+# PIL firmware (adsp, slpi_v2, modem, mba, wlanmdsp, venus, modem_pr).
+# Critical for H932 (T-Mobile), whose TrustZone rejects H930-signed firmware.
+if [ -r /vendor/firmware_mnt/image/modem.mdt ] && [ -d /vendor/firmware/qcom/msm8998/joan ]; then
+    if ! mountpoint -q /vendor/firmware/qcom/msm8998/joan 2>/dev/null; then
+        mount -o bind /vendor/firmware_mnt/image /vendor/firmware/qcom/msm8998/joan 2>/dev/null || true
+    fi
+fi
+
 for m in cma_heap.ko ion_legacy.ko sg.ko qseecom_joan.ko fpc1020_tee.ko; do
     if [ -f "${MODDIR}/${m}" ]; then
         insmod "${MODDIR}/${m}" 2>/dev/null || true

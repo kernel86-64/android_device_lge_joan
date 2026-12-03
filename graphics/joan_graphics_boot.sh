@@ -5,7 +5,7 @@ exec >> /dev/joan-graphics-boot.log 2>&1
 echo "GPU bringup $(cat /proc/uptime)"
 # H932 (T-Mobile) uses its own signed Adreno 540 zap shader; bind-mount it over
 # the default H930/US998 set so read-only EROFS /vendor needs no install-time mutation.
-if grep -q "LG-H932" /proc/cmdline; then
+if grep -qi "H932" /proc/cmdline; then
     for s in b00 b01 b02 elf mdt; do
         src="/vendor/firmware/qcom/H932/a540_zap.$s"
         dst="/vendor/firmware/qcom/a540_zap.$s"
