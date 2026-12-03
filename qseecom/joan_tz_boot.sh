@@ -2,6 +2,21 @@
 # Load TrustZone (QSEECOM) + UFS RPMB + FPC1020 fingerprint kernel modules
 # early in post-fs so qseecomd and hardware gatekeeper are ready for early_hal.
 
+# Optional "fpdata" mode invoked on boot (after init_user0):
+# Bind-mount /data/vendor_de/0/fpdata onto /data/system/users/0/fpdata so the
+# legacy fpctzapp TA gets its hardcoded /data/system/users/0/fpdata path while
+# hal_fingerprint_default accesses fingerprint_vendor_data_file in Enforcing.
+if [ "$1" = "fpdata" ]; then
+    mkdir -p /data/vendor_de/0/fpdata /data/system/users/0/fpdata
+    chown system:system /data/vendor_de/0/fpdata /data/system/users/0/fpdata
+    chmod 0700 /data/vendor_de/0/fpdata /data/system/users/0/fpdata
+    restorecon -R /data/vendor_de/0/fpdata 2>/dev/null || true
+    if ! mountpoint -q /data/system/users/0/fpdata 2>/dev/null; then
+        mount -o bind /data/vendor_de/0/fpdata /data/system/users/0/fpdata
+    fi
+    exit 0
+fi
+
 MODDIR="/vendor/lib/modules"
 
 for m in cma_heap.ko ion_legacy.ko sg.ko qseecom_joan.ko fpc1020_tee.ko; do

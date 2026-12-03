@@ -178,8 +178,12 @@ class JoanSession : public BnSession {
           user_id_(user_id),
           cb_(std::move(cb)),
           dev_(dev) {
+        // Legacy fpctzapp TA strictly validates the path prefix
+        // "/data/system/users/" and suffix "/fpdata/user.db[.bak]".
+        // At boot, /data/vendor_de/0/fpdata (fingerprint_vendor_data_file)
+        // is bind-mounted here so hal_fingerprint_default works in Enforcing.
         std::string store =
-                "/data/vendor_de/" + std::to_string(user_id_) + "/fpdata";
+                "/data/system/users/" + std::to_string(user_id_) + "/fpdata";
         mkdir(store.c_str(), 0700);
         if (dev_ && dev_->set_active_group) {
             int rc = dev_->set_active_group(
