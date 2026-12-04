@@ -15,6 +15,3 @@ on init
 on early-boot && property:ro.debuggable=1
     setprop service.adb.root 1
     setprop sys.usb.config adb
-    setprop debug.recovery.auto_sideload 1
-    setprop debug.recovery.auto_reboot 1
-    setprop debug.recovery.sideload_timeout 1800

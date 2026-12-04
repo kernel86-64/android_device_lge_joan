@@ -1,0 +1,50 @@
+recovery: keep stage/ADB-key fixes and user-controlled package installs
+
+Fix the inverted optional stage check and skip redundant userdata mounting
+when the host ADB key is already embedded. A manual installation always
+returns to the visible menu, including when logs were hidden. Retain the
+standard explicitly requested command-line reboot modes; do not introduce
+property-driven automatic sideload, reboot or signature-prompt changes.
+
+diff --git a/recovery.cpp b/recovery.cpp
+index 44c7261..ca2db2a 100644
+--- a/recovery.cpp
++++ b/recovery.cpp
+@@ -633,9 +633,9 @@ change_menu:
+         ui->Print("\nInstall completed with status %d.\n", status);
+         if (status == INSTALL_SUCCESS) {
+           update_in_progress = false;
+-          if (!ui->IsTextVisible()) {
+-            return Device::NO_ACTION;  // reboot if logs aren't visible
+-          }
++          // A manual package installation must return to the menu. Reboot
++          // only when the user selects it, even if logs had been hidden.
++          ui->ShowText(true);
+         } else {
+           ui->SetBackground(RecoveryUI::ERROR);
+           ui->Print("Installation aborted.\n");
+@@ -878,7 +878,7 @@ Device::BuiltinAction start_recovery(Device* device, const std::vector<std::stri
+   ui->SetSystemUpdateText(security_update);
+ 
+   int st_cur = 0, st_max = 0;
+-  if (!device->GetStage().has_value() &&
++  if (device->GetStage().has_value() &&
+       sscanf(device->GetStage().value().c_str(), "%d/%d", &st_cur, &st_max) == 2) {
+     ui->SetStage(st_cur, st_max);
+   }
+diff --git a/recovery_main.cpp b/recovery_main.cpp
+index 3dc4c40..63cd37a 100644
+--- a/recovery_main.cpp
++++ b/recovery_main.cpp
+@@ -201,6 +201,11 @@ static std::string load_locale_from_cache() {
+ }
+ 
+ static void copy_userdata_files() {
++  // The embedded host key already permits authenticated ADB. Avoid
++  // mounting userdata merely to copy the same key again.
++  if (access(adb_keys_root, R_OK) == 0) {
++    return;
++  }
+   android::base::SetLogger(android::base::StdioLogger);
+   if (ensure_path_mounted("/data") == 0) {
+     if (access(adb_keys_root, F_OK) != 0) {
