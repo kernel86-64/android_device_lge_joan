@@ -1,0 +1,29 @@
+Fix A1 Belarus Internet APN
+
+Use the RAM-tested internet APN without the legacy WAP proxy. The old
+10.200.15.15:8080 proxy times out in Chrome and NetworkMonitor. Leave the
+separate MMS APN unchanged.
+
+diff --git a/merge-apns-conf.yaml b/merge-apns-conf.yaml
+index 5400b47..882917e 100644
+--- a/merge-apns-conf.yaml
++++ b/merge-apns-conf.yaml
+@@ -18,6 +18,18 @@ excludes:
+     apn: ctwap
+     type: mms
+ overrides:
++- match:
++    carrier: Velcom Internet
++    carrier_id: '568'
++    mcc: '257'
++    mnc: '01'
++    apn: web.velcom.by
++    type: default,supl
++  set:
++    apn: internet
++    authtype: '0'
++    proxy: null
++    port: null
+ - match:
+     carrier: Orange MG MMS
+     carrier_id: '1606'
