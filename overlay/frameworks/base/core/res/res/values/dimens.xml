@@ -18,6 +18,10 @@
 -->
 
 <resources>
+    <!-- Match SystemUI's panel corner radius so window insets and app
+         transitions also describe the V30's rounded display. -->
+    <dimen name="rounded_corner_radius">26dp</dimen>
+
     <!-- Height of the status bar -->
     <dimen name="status_bar_height">28dp</dimen>
 </resources>
