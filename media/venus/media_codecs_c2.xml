@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Initial AVC-only bring-up limits, not measured performance claims. -->
+<!-- Initial bring-up limits, not measured performance claims. VP8 up to 1080p. -->
 <MediaCodecs>
     <Decoders>
         <MediaCodec name="c2.v4l2.avc.decoder" type="video/avc">
@@ -10,6 +10,36 @@
             <Limit name="blocks-per-second" range="1-979200" />
             <Limit name="frame-rate" range="1-60" />
             <Limit name="bitrate" range="1-80000000" />
+            <Limit name="concurrent-instances" max="1" />
+        </MediaCodec>
+        <MediaCodec name="c2.v4l2.hevc.decoder" type="video/hevc">
+            <Limit name="size" min="96x96" max="3840x2160" />
+            <Limit name="alignment" value="2x2" />
+            <Limit name="block-size" value="16x16" />
+            <Limit name="block-count" range="1-32400" />
+            <Limit name="blocks-per-second" range="1-979200" />
+            <Limit name="frame-rate" range="1-60" />
+            <Limit name="bitrate" range="1-80000000" />
+            <Limit name="concurrent-instances" max="1" />
+        </MediaCodec>
+        <MediaCodec name="c2.v4l2.vp9.decoder" type="video/x-vnd.on2.vp9">
+            <Limit name="size" min="96x96" max="3840x2160" />
+            <Limit name="alignment" value="2x2" />
+            <Limit name="block-size" value="16x16" />
+            <Limit name="block-count" range="1-32400" />
+            <Limit name="blocks-per-second" range="1-979200" />
+            <Limit name="frame-rate" range="1-60" />
+            <Limit name="bitrate" range="1-80000000" />
+            <Limit name="concurrent-instances" max="1" />
+        </MediaCodec>
+        <MediaCodec name="c2.v4l2.vp8.decoder" type="video/x-vnd.on2.vp8">
+            <Limit name="size" min="96x96" max="1920x1088" />
+            <Limit name="alignment" value="2x2" />
+            <Limit name="block-size" value="16x16" />
+            <Limit name="block-count" range="1-8160" />
+            <Limit name="blocks-per-second" range="1-489600" />
+            <Limit name="frame-rate" range="1-60" />
+            <Limit name="bitrate" range="1-40000000" />
             <Limit name="concurrent-instances" max="1" />
         </MediaCodec>
     </Decoders>
