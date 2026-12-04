@@ -40,7 +40,7 @@ const struct group groups[] = {
 	},
 	{ 1010,
 		{
-			{ 700, 1 },
+			{ 800, 1 },
 			{ 801, 1 },
 			{ 802, 1 },
 			{ /* sentinel */ }
