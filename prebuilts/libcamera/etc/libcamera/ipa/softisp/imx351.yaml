@@ -81,4 +81,7 @@ algorithms:
           offsets: [ 0, 0, 0 ]
   - Adjust:
   - Agc:
+      # Spectra NV12 statistics are in the output luma domain.
+      # Raise the default exposure target by one stop for photo and video.
+      relativeLuminanceTarget: 0.32
 ...
