@@ -285,7 +285,7 @@ static irqreturn_t fpc1020_irq_handler(int irq, void *handle)
 	struct fpc1020_data *fpc = handle;
 
 	if (atomic_read(&fpc->wakeup_enabled))
-		pm_wakeup_event(fpc->dev, FPC_TTW_HOLD_TIME_MS);
+		pm_wakeup_dev_event(fpc->dev, FPC_TTW_HOLD_TIME_MS, true);
 
 	sysfs_notify(&fpc->input->dev.kobj, NULL, "irq");
 	return IRQ_HANDLED;
