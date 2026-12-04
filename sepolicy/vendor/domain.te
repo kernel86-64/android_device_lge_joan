@@ -2,12 +2,14 @@
 allow { appdomain surfaceflinger bootanim system_server cameraserver mediaserver mediaswcodec mediacodec } ion_device:chr_file { r_file_perms ioctl };
 
 # Linux 7.3 memfd_create FMQ MessageQueue / MemoryHeapBase (tmpfs)
-allow { surfaceflinger system_server cameraserver audioserver mediacodec mediaswcodec } tmpfs:file rw_file_perms;
+allow { surfaceflinger system_server cameraserver audioserver mediaextractor mediacodec mediaswcodec } tmpfs:file rw_file_perms;
 allow mediaswcodec { system_server_tmpfs appdomain_tmpfs }:file rw_file_perms;
-allow appdomain { cameraserver_tmpfs audioserver_tmpfs mediaserver_tmpfs tmpfs }:file { read write getattr map };
+allow appdomain { cameraserver_tmpfs audioserver_tmpfs mediaserver_tmpfs mediaextractor_tmpfs surfaceflinger_tmpfs tmpfs }:file { read write getattr map };
 typeattribute cameraserver_tmpfs mlstrustedobject;
 typeattribute audioserver_tmpfs mlstrustedobject;
 typeattribute mediaserver_tmpfs mlstrustedobject;
+typeattribute mediaextractor_tmpfs mlstrustedobject;
+typeattribute surfaceflinger_tmpfs mlstrustedobject;
 typeattribute appdomain_tmpfs mlstrustedobject;
 typeattribute tmpfs mlstrustedobject;
 
