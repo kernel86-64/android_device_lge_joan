@@ -24,6 +24,7 @@
 /vendor/bin/libcamera(/.*)?             u:object_r:libcamera_ipa_proxy_exec:s0
 /vendor/bin/hw/qcrild                  u:object_r:rild_exec:s0
 /vendor/bin/netmgrd                    u:object_r:netmgrd_exec:s0
+/dev/socket/netmgr(/.*)?               u:object_r:rild_socket:s0
 /dev/dri(/.*)?                        u:object_r:gpu_device:s0
 /dev/kgsl-3d0                         u:object_r:gpu_device:s0
 /dev/ion                              u:object_r:ion_device:s0

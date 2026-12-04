@@ -19,3 +19,15 @@ get_prop(netmgrd, hwservicemanager_prop)
 allow netmgrd sysfs:file r_file_perms;
 allow netmgrd sysfs_net:dir r_dir_perms;
 allow netmgrd sysfs_net:file rw_file_perms;
+
+# DSI waits for this socket before reporting data-service initialization to RIL.
+# Label the directory too: otherwise netmgrd cannot create its listening socket.
+allow netmgrd rild_socket:dir { read write search open getattr add_name remove_name };
+allow netmgrd rild_socket:sock_file { create read write getattr setattr unlink };
+
+# Legacy netmgrd programs routes through netd and netutils-wrapper.
+allow netmgrd system_net_netd_hwservice:hwservice_manager find;
+binder_call(netmgrd, netd)
+allow netutils_wrapper netmgrd:fd use;
+allow netutils_wrapper netmgrd:fifo_file { read write getattr };
+allow netmgrd self:netlink_xfrm_socket { create bind read write getattr getopt setopt nlmsg_read };
