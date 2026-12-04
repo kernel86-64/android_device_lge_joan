@@ -4,6 +4,10 @@ allow { appdomain surfaceflinger bootanim system_server cameraserver mediaserver
 # Linux 7.3 memfd_create FMQ MessageQueue / MemoryHeapBase (tmpfs)
 allow { surfaceflinger system_server cameraserver audioserver mediaserver mediaextractor mediacodec mediaswcodec } tmpfs:file rw_file_perms;
 allow mediaswcodec { system_server_tmpfs appdomain_tmpfs mediaserver_tmpfs }:file rw_file_perms;
+# Codec2 BufferPool hands each client's FMQ (memfd) to the codec service, so
+# the Venus HAL needs the same access, plus map, or registerSender fails and
+# no input buffer reaches the hardware decoder.
+allow mediacodec { system_server_tmpfs appdomain_tmpfs mediaserver_tmpfs }:file { rw_file_perms map };
 allow audioserver { appdomain_tmpfs system_server_tmpfs }:file { read write getattr map };
 allow system_server audioserver_tmpfs:file { read write getattr map };
 
