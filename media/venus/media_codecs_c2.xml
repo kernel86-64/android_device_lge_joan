@@ -3,13 +3,13 @@
 <MediaCodecs>
     <Decoders>
         <MediaCodec name="c2.v4l2.avc.decoder" type="video/avc">
-            <Limit name="size" min="96x96" max="1920x1088" />
+            <Limit name="size" min="96x96" max="3840x2160" />
             <Limit name="alignment" value="2x2" />
             <Limit name="block-size" value="16x16" />
-            <Limit name="block-count" range="1-8160" />
-            <Limit name="blocks-per-second" range="1-244800" />
-            <Limit name="frame-rate" range="1-30" />
-            <Limit name="bitrate" range="1-20000000" />
+            <Limit name="block-count" range="1-32400" />
+            <Limit name="blocks-per-second" range="1-979200" />
+            <Limit name="frame-rate" range="1-60" />
+            <Limit name="bitrate" range="1-80000000" />
             <Limit name="concurrent-instances" max="1" />
         </MediaCodec>
     </Decoders>

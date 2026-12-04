@@ -16,6 +16,8 @@ PRODUCT_COPY_FILES += \
 
 PRODUCT_VENDOR_PROPERTIES += \
     ro.vendor.v4l2_codec2.encoder.supported.h264=1 \
+    ro.vendor.v4l2_codec2.decoder.supported.h264=1 \
+    vendor.v4l2_codec2.decoder.venus_compat=1 \
     media.c2.hal.selection=aidl \
     debug.c2.use_dmabufheaps=0 \
     vendor.v4l2_codec2.encoder.fixed_framerate=1 \

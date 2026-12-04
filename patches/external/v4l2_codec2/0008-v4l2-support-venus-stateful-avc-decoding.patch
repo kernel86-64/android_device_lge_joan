@@ -1,0 +1,337 @@
+From: kernel86-64 <87580651+kernel86-64@users.noreply.github.com>
+Subject: [PATCH] v4l2: support Venus stateful AVC decoding on joan
+
+Opt in through vendor.v4l2_codec2.decoder.venus_compat. Initialize OUTPUT
+with explicit zero geometry (ui::Size() is -1/-1), wait for SOURCE_CHANGE
+before creating CAPTURE, and join split SPS/PPS with the first slice.
+Keep the replacement allocation until its input buffer is dequeued.
+
+Use Qualcomm linear Venus NV12 for legacy gralloc and reusable graphic
+blocks for ByteBuffer clients. Identify gralloc blocks by dma-buf inode
+instead of assuming HIDL bufferpool metadata on Android's AIDL backend.
+Flush compressed CPU writes before QBUF and invalidate CPU-readable
+CAPTURE buffers before publishing them. Bound compressed allocations to
+2/8 MB so cache maintenance does not dominate 1080p/4K decoding.
+Preserve the visible rectangle before CAPTURE S_FMT resets its crop.
+
+RAM-tested with normal init Codec2 services, complete 1080p60 and 4K30
+files, Glimpse playback/seek, and ByteBuffer output. The visible first
+ByteBuffer frame matches FFmpeg's Y/U/V planes byte-for-byte.
+
+---
+diff --git a/components/DecodeComponent.cpp b/components/DecodeComponent.cpp
+index 00880d7..c1dd56b 100644
+--- a/components/DecodeComponent.cpp
++++ b/components/DecodeComponent.cpp
+@@ -198,13 +198,20 @@ std::unique_ptr<VideoFramePool> DecodeComponent::getVideoFramePool(const ui::Siz
+     auto poolId = mIntfImpl->getBlockPoolId();
+     ALOGI("Using C2BlockPool ID = %" PRIu64 " for allocating output buffers", poolId);
+     std::shared_ptr<C2BlockPool> blockPool;
+-    auto status = GetCodec2BlockPool(poolId, std::move(sharedThis), &blockPool);
++    auto status = poolId == C2BlockPool::BASIC_GRAPHIC &&
++                          property_get_bool("vendor.v4l2_codec2.decoder.venus_compat", false)
++            ? CreateCodec2BlockPool(C2PlatformAllocatorStore::GRALLOC, std::move(sharedThis), &blockPool)
++            : GetCodec2BlockPool(poolId, std::move(sharedThis), &blockPool);
+     if (status != C2_OK) {
+         ALOGE("Graphic block allocator is invalid: %d", status);
+         reportError(status);
+         return nullptr;
+     }
+ 
++    if (!mIsSecure && pixelFormat == HalPixelFormat::YCBCR_420_888 &&
++        property_get_bool("vendor.v4l2_codec2.decoder.venus_compat", false)) {
++        pixelFormat = static_cast<HalPixelFormat>(0x7fa30c04); // QCOM linear Venus NV12.
++    }
+     return VideoFramePool::Create(std::move(blockPool), numBuffers, size, pixelFormat, mIsSecure,
+                                   mDecoderTaskRunner);
+ }
+diff --git a/components/DecodeInterface.cpp b/components/DecodeInterface.cpp
+index db560db..0471b54 100644
+--- a/components/DecodeInterface.cpp
++++ b/components/DecodeInterface.cpp
+@@ -10,6 +10,7 @@
+ #include <C2PlatformSupport.h>
+ #include <SimpleC2Interface.h>
+ #include <android/hardware/graphics/common/1.0/types.h>
++#include <cutils/properties.h>
+ #include <log/log.h>
+ #include <media/stagefright/foundation/MediaDefs.h>
+ 
+@@ -31,6 +32,10 @@ constexpr size_t kInputBufferSizeFor1080p = 16 * 1024 * 1024;  // 16MB
+ constexpr size_t kInputBufferSizeFor4K = 4 * kInputBufferSizeFor1080p;
+ 
+ size_t calculateInputBufferSize(size_t area) {
++    // Keep CPU cache synchronization proportional to Venus access-unit sizes.
++    if (property_get_bool("vendor.v4l2_codec2.decoder.venus_compat", false)) {
++        return area > k1080pArea ? 8 * 1024 * 1024 : 2 * 1024 * 1024;
++    }
+     if (area > k4KArea) {
+         ALOGW("Input buffer size for video size (%zu) larger than 4K (%zu) might be too small.",
+               area, k4KArea);
+diff --git a/components/VideoFramePool.cpp b/components/VideoFramePool.cpp
+index ae5cd34..07dc0c2 100644
+--- a/components/VideoFramePool.cpp
++++ b/components/VideoFramePool.cpp
+@@ -11,7 +11,6 @@
+ #include <memory>
+ 
+ #include <C2BlockInternal.h>
+-#include <bufferpool/BufferPoolTypes.h>
+ 
+ #include <android/hardware_buffer.h>
+ #include <android/hardware/graphics/common/1.0/types.h>
+@@ -25,7 +24,6 @@
+ #include <v4l2_codec2/plugin_store/V4L2AllocatorId.h>
+ 
+ using android::hardware::graphics::common::V1_0::BufferUsage;
+-using android::hardware::media::bufferpool::BufferPoolData;
+ 
+ namespace android {
+ 
+@@ -71,20 +69,10 @@ std::optional<uint32_t> VideoFramePool::getBufferIdFromGraphicBlock(C2BlockPool&
+     }
+     case C2PlatformAllocatorStore::GRALLOC:
+         FALLTHROUGH;
+-    case V4L2AllocatorId::SECURE_LINEAR: {
+-        std::shared_ptr<_C2BlockPoolData> blockPoolData =
+-                _C2BlockFactory::GetGraphicBlockPoolData(block);
+-        if (blockPoolData->getType() != _C2BlockPoolData::TYPE_BUFFERPOOL) {
+-            ALOGE("Obtained C2GraphicBlock is not bufferpool-backed.");
+-            return std::nullopt;
+-        }
+-        std::shared_ptr<BufferPoolData> bpData;
+-        if (!_C2BlockFactory::GetBufferPoolData(blockPoolData, &bpData) || !bpData) {
+-            ALOGE("BufferPoolData unavailable in block.");
+-            return std::nullopt;
+-        }
+-        return bpData->mId;
+-    }
++    case V4L2AllocatorId::SECURE_LINEAR:
++        // dma-buf identity works with both HIDL and AIDL bufferpool metadata,
++        // and with BASIC_GRAPHIC blocks that have no pool metadata at all.
++        return android::getDmabufId(block.handle()->data[0]);
+     }
+ 
+     ALOGE("%s(): unknown allocator ID: %u", __func__, blockPool.getAllocatorId());
+diff --git a/v4l2/V4L2Decoder.cpp b/v4l2/V4L2Decoder.cpp
+index 52b63b1..fa8be9e 100644
+--- a/v4l2/V4L2Decoder.cpp
++++ b/v4l2/V4L2Decoder.cpp
+@@ -9,6 +9,13 @@
+ #include <v4l2_codec2/v4l2/V4L2Decoder.h>
+ 
+ #include <stdint.h>
++#include <cerrno>
++#include <cstring>
++#include <linux/dma-buf.h>
++#include <sys/ioctl.h>
++
++#include <C2PlatformSupport.h>
++#include <C2AllocatorGralloc.h>
+ 
+ #include <algorithm>
+ #include <vector>
+@@ -16,6 +23,7 @@
+ #include <base/bind.h>
+ #include <base/files/scoped_file.h>
+ #include <base/memory/ptr_util.h>
++#include <cutils/properties.h>
+ #include <log/log.h>
+ #include <utils/Trace.h>
+ 
+@@ -172,7 +180,10 @@ bool V4L2Decoder::start(const VideoCodec& codec, const size_t inputBufferSize,
+         ALOGE("Failed to setup input format.");
+         return false;
+     }
+-    if (!setupInitialOutput()) {
++    // Stateful Venus learns CAPTURE geometry only after parsing the stream.
++    // Let SOURCE_CHANGE allocate/start CAPTURE instead of querying it early.
++    if (!property_get_bool("vendor.v4l2_codec2.decoder.venus_compat", false) &&
++        !setupInitialOutput()) {
+         ALOGE("Unable to setup initial output");
+         return false;
+     }
+@@ -202,12 +213,18 @@ bool V4L2Decoder::setupInputFormat(const uint32_t inputPixelFormat, const size_t
+     }
+ 
+     // Setup the input format.
+-    auto format = mInputQueue->setFormat(inputPixelFormat, ui::Size(), inputBufferSize, 0);
++    // ui::Size() is (-1, -1), which becomes UINT_MAX in v4l2_format.
++    // Venus would initialize a maximum-size session and stall on its first DRC.
++    const ui::Size initialSize =
++            property_get_bool("vendor.v4l2_codec2.decoder.venus_compat", false)
++                    ? ui::Size(0, 0) : ui::Size();
++    auto format = mInputQueue->setFormat(inputPixelFormat, initialSize, inputBufferSize, 0);
+     if (!format) {
+         ALOGE("Failed to call IOCTL to set input format.");
+         return false;
+     }
+     ALOG_ASSERT(format->fmt.pix_mp.pixelformat == inputPixelFormat);
++    mInputBufferSize = format->fmt.pix_mp.plane_fmt[0].sizeimage;
+ 
+     if (mInputQueue->allocateBuffers(kNumInputBuffers, V4L2_MEMORY_DMABUF) == 0) {
+         ALOGE("Failed to allocate input buffer.");
+@@ -307,6 +324,7 @@ bool V4L2Decoder::startOutputQueue(size_t minOutputBuffersCount, enum v4l2_memor
+     }
+ 
+     const ui::Size codedSize(format->fmt.pix_mp.width, format->fmt.pix_mp.height);
++    const Rect visibleRect = getVisibleRect(codedSize);
+     if (!setupOutputFormat(codedSize, format->fmt.pix_mp.pixelformat)) {
+         return false;
+     }
+@@ -316,7 +334,7 @@ bool V4L2Decoder::startOutputQueue(size_t minOutputBuffersCount, enum v4l2_memor
+         return false;
+     }
+     mCodedSize.set(adjustedFormat->fmt.pix_mp.width, adjustedFormat->fmt.pix_mp.height);
+-    mVisibleRect = getVisibleRect(mCodedSize);
++    mVisibleRect = visibleRect;
+ 
+     ALOGI("Need %zu output buffers. coded size: %s, visible rect: %s", *numOutputBuffers,
+           toString(mCodedSize).c_str(), toString(mVisibleRect).c_str());
+@@ -359,6 +377,67 @@ void V4L2Decoder::decode(std::unique_ptr<ConstBitstreamBuffer> buffer, DecodeCB
+         return;
+     }
+ 
++    // Venus expects codec configuration and the first slice in one access unit.
++    // Codec2 supplies SPS and PPS as separate configuration buffers instead.
++    if (!mIsSecure && mCodec == VideoCodec::H264 &&
++        property_get_bool("vendor.v4l2_codec2.decoder.venus_compat", false)) {
++        C2ReadView view = buffer->dmabuf.map().get();
++        if (view.error() != C2_OK || buffer->size > view.capacity()) {
++            mTaskRunner->PostTask(FROM_HERE, ::base::BindOnce(std::move(decodeCb),
++                                                            DecodeStatus::kError));
++            onError();
++            return;
++        }
++        H264NalParser parser(view.data(), buffer->size);
++        bool hasSlice = false;
++        bool hasConfig = false;
++        while (parser.locateNextNal()) {
++            if (!parser.length()) continue;
++            const uint8_t type = parser.type();
++            hasSlice |= type >= 1 && type <= 5;
++            hasConfig |= type == 7 || type == 8;
++        }
++        if (!hasSlice && hasConfig && mPendingHeaders.size() + buffer->size <= 1024 * 1024) {
++            mPendingHeaders.insert(mPendingHeaders.end(), view.data(), view.data() + buffer->size);
++            mTaskRunner->PostTask(FROM_HERE, ::base::BindOnce(std::move(decodeCb),
++                                                            DecodeStatus::kOk));
++            return;
++        }
++        if (hasSlice && !mPendingHeaders.empty()) {
++            const size_t size = mPendingHeaders.size() + buffer->size;
++            std::shared_ptr<C2BlockPool> pool;
++            std::shared_ptr<C2LinearBlock> block;
++            if (GetCodec2BlockPool(C2BlockPool::BASIC_LINEAR, nullptr, &pool) != C2_OK ||
++                pool->fetchLinearBlock(std::max(size, mInputBufferSize),
++                                       C2MemoryUsage(C2MemoryUsage::CPU_READ |
++                                                     C2MemoryUsage::CPU_WRITE), &block) != C2_OK) {
++                mTaskRunner->PostTask(FROM_HERE, ::base::BindOnce(std::move(decodeCb),
++                                                                DecodeStatus::kError));
++                onError();
++                return;
++            }
++            {
++                C2WriteView output = block->map().get();
++                if (output.error() != C2_OK) {
++                    mTaskRunner->PostTask(FROM_HERE, ::base::BindOnce(std::move(decodeCb),
++                                                                    DecodeStatus::kError));
++                    onError();
++                    return;
++                }
++                memcpy(output.data(), mPendingHeaders.data(), mPendingHeaders.size());
++                memcpy(output.data() + mPendingHeaders.size(), view.data(), buffer->size);
++            }
++            mPendingHeaders.clear();
++            buffer = std::make_unique<ConstBitstreamBuffer>(
++                    buffer->id, block->share(0, size, C2Fence()), 0, size);
++            // Retain the replacement allocation until the driver returns its input buffer.
++            decodeCb = ::base::BindOnce(
++                    [](std::shared_ptr<C2LinearBlock>, DecodeCB callback, DecodeStatus status) {
++                        std::move(callback).Run(status);
++                    }, block, std::move(decodeCb));
++        }
++    }
++
+     if (mState == State::Idle) {
+         setState(State::Decoding);
+     }
+@@ -521,6 +600,19 @@ void V4L2Decoder::pumpDecodeRequest() {
+         inputBuffer->setPlaneBytesUsed(0, request.buffer->offset + request.buffer->size);
+         std::vector<int> fds;
+         fds.push_back(std::move(request.buffer->dmabuf.handle()->data[0]));
++        if (property_get_bool("vendor.v4l2_codec2.decoder.venus_compat", false)) {
++            // Codec2's linear CPU mappings do not flush cached writes, and
++            // vb2 skips synchronization for imported DMA buffers.
++            dma_buf_sync sync = {DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE};
++            int ret;
++            do { ret = ioctl(fds[0], DMA_BUF_IOCTL_SYNC, &sync); }
++            while (ret < 0 && (errno == EINTR || errno == EAGAIN));
++            if (ret < 0) {
++                ALOGE("Failed to synchronize decoder input: %s", strerror(errno));
++                onError();
++                return;
++            }
++        }
+         if (!std::move(*inputBuffer).queueDMABuf(fds)) {
+             ALOGE("%s(): Failed to QBUF to input queue, bitstreamId=%d", __func__, bitstreamId);
+             onError();
+@@ -536,6 +628,8 @@ void V4L2Decoder::flush() {
+     ALOGV("%s()", __func__);
+     ALOG_ASSERT(mTaskRunner->RunsTasksInCurrentSequence());
+ 
++    mPendingHeaders.clear();
++
+     if (mState == State::Idle) {
+         ALOGV("Nothing need to flush, ignore.");
+         return;
+@@ -674,6 +768,28 @@ void V4L2Decoder::serviceDeviceTask(bool event) {
+             ALOGV("Send output frame(bitstreamId=%d) to client", bitstreamId);
+             frame->setBitstreamId(bitstreamId);
+             frame->setVisibleRect(mVisibleRect);
++            uint32_t width = 0, height = 0, format = 0, stride = 0;
++            uint64_t usage = 0;
++            const bool cpuReadable = ExtractMetadataFromCodec2GrallocHandle(
++                    frame->getGraphicBlock().handle(), &width, &height, &format, &usage, &stride) &&
++                    (usage & C2MemoryUsage::CPU_READ);
++            if (!mIsSecure && cpuReadable &&
++                property_get_bool("vendor.v4l2_codec2.decoder.venus_compat", false)) {
++                // Imported CAPTURE buffers bypass vb2's CPU synchronization.
++                // Invalidate stale CPU cache lines before Codec2 maps the frame.
++                for (uint64_t flags : {uint64_t(DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ),
++                                       uint64_t(DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ)}) {
++                    dma_buf_sync sync = {flags};
++                    int ret;
++                    do { ret = ioctl(frame->getFDs()[0], DMA_BUF_IOCTL_SYNC, &sync); }
++                    while (ret < 0 && (errno == EINTR || errno == EAGAIN));
++                    if (ret < 0) {
++                        ALOGE("Failed to synchronize decoder output: %s", strerror(errno));
++                        onError();
++                        return;
++                    }
++                }
++            }
+             mOutputCb.Run(std::move(frame));
+         } else {
+             // Workaround(b/168750131): If the buffer is not enqueued before the next drain is done,
+diff --git a/v4l2/include/v4l2_codec2/v4l2/V4L2Decoder.h b/v4l2/include/v4l2_codec2/v4l2/V4L2Decoder.h
+index c825f74..96c3f90 100644
+--- a/v4l2/include/v4l2_codec2/v4l2/V4L2Decoder.h
++++ b/v4l2/include/v4l2_codec2/v4l2/V4L2Decoder.h
+@@ -11,6 +11,7 @@
+ #include <memory>
+ #include <optional>
+ #include <utility>
++#include <vector>
+ 
+ #include <base/callback.h>
+ #include <base/memory/weak_ptr.h>
+@@ -115,6 +116,8 @@ private:
+ 
+     std::queue<DecodeRequest> mDecodeRequests;
+     std::map<int32_t, DecodeCB> mPendingDecodeCbs;
++    std::vector<uint8_t> mPendingHeaders;
++    size_t mInputBufferSize = 0;
+     // Marks that we need to wait for DRC before drain can complete.
+     bool mPendingDRC = false;
+     // Holds information about secure playback, which won't allow decoder to
