@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Use DeviceIdleController's normal phone defaults instead of the short
+     deep-idle entry timeouts in this branch's framework resources. -->
+<resources>
+    <integer name="device_idle_inactive_to_ms">1800000</integer>
+    <integer name="device_idle_idle_after_inactive_to_ms">1800000</integer>
+    <integer name="device_idle_motion_inactive_to_ms">600000</integer>
+    <integer name="device_idle_sensing_to_ms">240000</integer>
+    <integer name="device_idle_locating_to_ms">30000</integer>
+</resources>
