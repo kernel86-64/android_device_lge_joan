@@ -410,21 +410,57 @@ static int out_set_volume(struct audio_stream_out *stream __unused, float left _
     return -ENOSYS;
 }
 
+static int write_speaker_pcm(struct joan_stream_out *out, const void *buffer, size_t bytes)
+{
+    const int16_t *src = buffer;
+    int16_t mono[OUT_PERIOD_SIZE * 2];
+
+    if (bytes % (2 * sizeof(int16_t)))
+        return -EINVAL;
+
+    /* The mono amplifier consumes one I2S slot. Feed the same L/R average
+     * to both slots so right-panned audio is audible too. Keep unity gain
+     * for centered audio and leave the caller's stereo buffer untouched.
+     */
+    while (bytes) {
+        size_t chunk = bytes < sizeof(mono) ? bytes : sizeof(mono);
+        size_t frames = chunk / (2 * sizeof(int16_t));
+        int ret;
+
+        for (size_t i = 0; i < frames; i++) {
+            int16_t sample = ((int32_t)src[2 * i] + src[2 * i + 1]) / 2;
+
+            mono[2 * i] = sample;
+            mono[2 * i + 1] = sample;
+        }
+        ret = pcm_write(out->pcm, mono, chunk);
+        if (ret)
+            return ret;
+        src += frames * 2;
+        bytes -= chunk;
+    }
+    return 0;
+}
+
 static ssize_t out_write(struct audio_stream_out *stream, const void *buffer, size_t bytes)
 {
     struct joan_stream_out *out = (struct joan_stream_out *)stream;
     struct joan_audio_device *adev = out->dev;
     size_t frame_size = audio_stream_out_frame_size(stream);
+    bool downmix;
     int ret = 0;
 
     pthread_mutex_lock(&adev->lock);
     pthread_mutex_lock(&out->lock);
     if (out->standby)
         ret = start_output(out);
+    downmix = adev->out_path && !strcmp(adev->out_path, "speaker");
     pthread_mutex_unlock(&adev->lock);
 
-    if (ret == 0)
-        ret = pcm_write(out->pcm, buffer, bytes);
+    if (ret == 0) {
+        ret = downmix ? write_speaker_pcm(out, buffer, bytes) :
+                        pcm_write(out->pcm, buffer, bytes);
+    }
     if (ret == 0) {
         out->frames_written += bytes / frame_size;
     } else {
