@@ -24,3 +24,6 @@ genfscon sysfs /devices/virtual/input/lge_fingerprint u:object_r:sysfs_joan_fpc:
 
 # Thermal wakeup source
 genfscon sysfs /devices/platform/soc@0/10ae000.thermal/wakeup u:object_r:sysfs_wakeup:s0
+
+# IDTP9223 wireless receiver, BLSP1 QUP1 at 0x61.
+genfscon sysfs /devices/platform/soc@0/c175000.i2c/i2c-2/2-0061/power_supply u:object_r:sysfs_batteryinfo:s0
