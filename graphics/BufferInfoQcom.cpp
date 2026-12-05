@@ -6,6 +6,7 @@
 #include "bufferinfo/BufferInfoGetter.h"
 #include "utils/log.h"
 
+#include <atomic>
 #include <cstdint>
 #include <limits>
 
@@ -14,6 +15,14 @@ namespace {
 constexpr uint64_t AlignUp(uint64_t value, uint64_t alignment) {
   return (value + alignment - 1) & ~(alignment - 1);
 }
+
+// HAL_PIXEL_FORMAT_YCbCr_420_SP_VENUS: linear NV12 in the layout Venus
+// writes. v4l2_codec2 allocates decoder output in it on the Venus path
+// (patch 0008, vendor.v4l2_codec2.decoder.venus_compat).
+constexpr int kHalPixelFormatYCbCr420SpVenus = 0x7FA30C04;
+
+std::atomic<bool> g_nv12_logged{false};
+std::atomic<bool> g_nv12_reject_logged{false};
 
 // HWC3 treats std::nullopt from GetBoInfo() as kBadLayer, breaking the entire
 // display frame. Return a client-only BufferInfo (fb import fails once per
@@ -26,6 +35,55 @@ BufferInfo MakeClientFallback(uint32_t width, uint32_t height) {
   info.format = DRM_FORMAT_INVALID;
   info.prime_fds[0] = -1;
   info.modifiers[0] = DRM_FORMAT_MOD_INVALID;
+  return info;
+}
+
+// Venus NV12: the handle's aligned width and height are the Y stride and
+// scanlines (VENUS_Y_STRIDE = align(w, 128), VENUS_Y_SCANLINES =
+// align(h, 32)); the interleaved CbCr plane follows the Y scanlines with the
+// same stride. Anything else keeps the GPU fallback, so a gralloc that lays
+// the buffer out differently costs only the plane, not the picture.
+BufferInfo VenusNv12(const int *data, uint64_t width, uint64_t height) {
+  const uint64_t stride = static_cast<uint32_t>(data[4]);
+  const uint64_t scanlines = static_cast<uint32_t>(data[5]);
+  const uint64_t offset = static_cast<uint32_t>(data[11]);
+  const uint64_t size = static_cast<uint32_t>(data[10]);
+  const uint64_t uv_offset = offset + stride * scanlines;
+  const uint64_t end = uv_offset + stride * ((height + 1) / 2);
+  if (width % 2 != 0 || height % 2 != 0 || stride != AlignUp(width, 128) ||
+      scanlines != AlignUp(height, 32) || end > size ||
+      uv_offset > std::numeric_limits<uint32_t>::max()) {
+    if (!g_nv12_reject_logged.exchange(true)) {
+      ALOGW("Not scanning out NV12 %llux%llu: stride=%llu scanlines=%llu "
+            "offset=%llu size=%llu",
+            static_cast<unsigned long long>(width),
+            static_cast<unsigned long long>(height),
+            static_cast<unsigned long long>(stride),
+            static_cast<unsigned long long>(scanlines),
+            static_cast<unsigned long long>(offset),
+            static_cast<unsigned long long>(size));
+    }
+    return MakeClientFallback(width, height);
+  }
+  if (!g_nv12_logged.exchange(true)) {
+    ALOGI("Scanning out NV12 %llux%llu: stride=%llu uv_offset=%llu size=%llu",
+          static_cast<unsigned long long>(width),
+          static_cast<unsigned long long>(height),
+          static_cast<unsigned long long>(stride),
+          static_cast<unsigned long long>(uv_offset),
+          static_cast<unsigned long long>(size));
+  }
+  BufferInfo info{};
+  info.width = static_cast<uint32_t>(width);
+  info.height = static_cast<uint32_t>(height);
+  info.format = DRM_FORMAT_NV12;
+  for (int i = 0; i < 2; i++) {
+    info.prime_fds[i] = data[0];
+    info.pitches[i] = static_cast<uint32_t>(stride);
+    info.modifiers[i] = DRM_FORMAT_MOD_LINEAR;
+  }
+  info.offsets[0] = static_cast<uint32_t>(offset);
+  info.offsets[1] = static_cast<uint32_t>(uv_offset);
   return info;
 }
 }  // namespace
@@ -57,6 +115,11 @@ class BufferInfoQcom final : public LegacyBufferInfoGetter {
       return MakeClientFallback(width, height);
     }
     const bool is_ubwc = (flags & kFlagUbwcAligned) != 0;
+    if (!is_ubwc && data[8] == kHalPixelFormatYCbCr420SpVenus) {
+      // DPU VIG pipes scan NV12 out; the HWC still keeps the layer on the GPU
+      // unless a plane can convert its YCbCr encoding and range.
+      return VenusNv12(data, width, height);
+    }
     uint32_t bpp = 0;
     uint32_t drm_format = 0;
     if (is_ubwc) {
@@ -90,7 +153,7 @@ class BufferInfoQcom final : public LegacyBufferInfoGetter {
           bpp = 2;
           break;
         default:
-          // Client composition handles YUV/NV12/camera buffers cleanly.
+          // Other YUV and camera buffers stay on GPU client composition.
           return MakeClientFallback(width, height);
       }
       drm_format = (data[8] == HAL_PIXEL_FORMAT_RGB_565)

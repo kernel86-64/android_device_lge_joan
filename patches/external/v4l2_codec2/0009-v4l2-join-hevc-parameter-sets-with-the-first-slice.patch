@@ -1,0 +1,56 @@
+Subject: [PATCH] v4l2: join HEVC parameter sets with the first slice on Venus
+
+The Venus compat path joins codec configuration with the first slice
+because Venus will not parse a configuration-only access unit before
+CAPTURE exists. It did this only for H.264, so HEVC's configuration
+buffer (VPS, SPS and PPS) went to the driver alone: no OUTPUT buffer was
+ever returned, SOURCE_CHANGE never came and the decoder produced no frames.
+
+Classify HEVC NAL units as well (VCL types 0-31 are slices; 32-34 are
+VPS, SPS and PPS) and use the same pending-header join.
+
+Tested on joan: 1080p, 1440p and 2160p HEVC Main clips decode all 240
+frames through c2.v4l2.hevc.decoder; 4K30 HEVC plays in VLC at about 29 fps.
+
+---
+diff --git a/v4l2/V4L2Decoder.cpp b/v4l2/V4L2Decoder.cpp
+--- a/v4l2/V4L2Decoder.cpp
++++ b/v4l2/V4L2Decoder.cpp
+@@ -378,8 +378,10 @@
+     }
+ 
+     // Venus expects codec configuration and the first slice in one access unit.
+-    // Codec2 supplies SPS and PPS as separate configuration buffers instead.
+-    if (!mIsSecure && mCodec == VideoCodec::H264 &&
++    // Codec2 supplies the parameter sets (H.264 SPS and PPS, HEVC VPS, SPS and
++    // PPS) as separate configuration buffers instead.
++    const bool isHevc = mCodec == VideoCodec::HEVC;
++    if (!mIsSecure && (mCodec == VideoCodec::H264 || isHevc) &&
+         property_get_bool("vendor.v4l2_codec2.decoder.venus_compat", false)) {
+         C2ReadView view = buffer->dmabuf.map().get();
+         if (view.error() != C2_OK || buffer->size > view.capacity()) {
+@@ -388,14 +390,21 @@
+             onError();
+             return;
+         }
+-        H264NalParser parser(view.data(), buffer->size);
++        H264NalParser h264Parser(view.data(), buffer->size);
++        HEVCNalParser hevcParser(view.data(), buffer->size);
++        NalParser& parser = isHevc ? static_cast<NalParser&>(hevcParser) : h264Parser;
+         bool hasSlice = false;
+         bool hasConfig = false;
+         while (parser.locateNextNal()) {
+             if (!parser.length()) continue;
+             const uint8_t type = parser.type();
+-            hasSlice |= type >= 1 && type <= 5;
+-            hasConfig |= type == 7 || type == 8;
++            if (isHevc) {
++                hasSlice |= type <= 31;                 // VCL NAL units
++                hasConfig |= type >= 32 && type <= 34;  // VPS, SPS, PPS
++            } else {
++                hasSlice |= type >= 1 && type <= 5;
++                hasConfig |= type == 7 || type == 8;
++            }
+         }
+         if (!hasSlice && hasConfig && mPendingHeaders.size() + buffer->size <= 1024 * 1024) {
+             mPendingHeaders.insert(mPendingHeaders.end(), view.data(), view.data() + buffer->size);

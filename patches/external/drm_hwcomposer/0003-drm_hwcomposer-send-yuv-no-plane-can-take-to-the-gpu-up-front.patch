@@ -1,0 +1,186 @@
+diff --git a/compositor/CompositorTestUtils.h b/compositor/CompositorTestUtils.h
+index f01bfee..2628e8d 100644
+--- a/compositor/CompositorTestUtils.h
++++ b/compositor/CompositorTestUtils.h
+@@ -34,6 +34,12 @@ class MockFbIdHandle : public IDrmFbIdHandle {
+ 
+ class MockCompositorDisplay : public ICompositorDisplay {
+  public:
++  MockCompositorDisplay() {
++    ON_CALL(*this, HasPlaneForLayer(::testing::_))
++        .WillByDefault(::testing::Return(true));
++  }
++
++  MOCK_METHOD(bool, HasPlaneForLayer, (const LayerData&), (const, override));
+   MOCK_METHOD(std::vector<const HwcLayer*>, GetOrderLayersByZPos, (), (const));
+   MOCK_METHOD(const FlatteningController*, GetFlatCon, (), (const));
+   MOCK_METHOD(size_t, GetNumAvailablePlanes, (), (const));
+diff --git a/compositor/GenericCompositionPlanner.cpp b/compositor/GenericCompositionPlanner.cpp
+index 32c7e22..b4d1c3b 100644
+--- a/compositor/GenericCompositionPlanner.cpp
++++ b/compositor/GenericCompositionPlanner.cpp
+@@ -146,8 +146,14 @@ std::tuple<size_t, size_t> GenericCompositionPlanner::GetClientLayers(
+ 
+ bool GenericCompositionPlanner::IsClientLayer(const ICompositorDisplay* display,
+                                               const HwcLayer* layer) {
++  // A YUV buffer no plane can convert (e.g. BT.2020 when the planes offer only
++  // BT.601/709) would fail every plan and flatten the whole frame.
++  const auto& bi = layer->GetLayerData().bi;
+   return !HardwareSupportsLayerType(layer->GetSfType()) ||
+-         !layer->IsLayerUsableAsDevice() || display->CtmByGpu() ||
++         !layer->IsLayerUsableAsDevice() ||
++         (bi && DrmPlane::IsYuvFormat(bi->format) &&
++          !display->HasPlaneForLayer(layer->GetLayerData())) ||
++         display->CtmByGpu() ||
+          (layer->GetLayerData().pi.RequireScalingOrPhasing() &&
+           display->ForcedScalingWithGpu());
+ }
+diff --git a/compositor/GenericLayerMapperCompositionPlanner.cpp b/compositor/GenericLayerMapperCompositionPlanner.cpp
+index 4171cfc..b2ac365 100644
+--- a/compositor/GenericLayerMapperCompositionPlanner.cpp
++++ b/compositor/GenericLayerMapperCompositionPlanner.cpp
+@@ -226,8 +226,14 @@ bool GenericLayerMapperCompositionPlanner::MustBeClientComposited(
+     const ICompositorDisplay* display, const HwcLayer* layer) {
+   // As per Composition.aidl, if Composition is CLIENT, HWC is not allowed to
+   // request a change.
++  // A YUV buffer no plane can convert (e.g. BT.2020 when the planes offer only
++  // BT.601/709) would fail every plan and flatten the whole frame.
++  const auto& bi = layer->GetLayerData().bi;
+   return !HardwareSupportsLayerType(layer->GetSfType()) ||
+-         !layer->IsLayerUsableAsDevice() || display->CtmByGpu() ||
++         !layer->IsLayerUsableAsDevice() ||
++         (bi && DrmPlane::IsYuvFormat(bi->format) &&
++          !display->HasPlaneForLayer(layer->GetLayerData())) ||
++         display->CtmByGpu() ||
+          (layer->GetLayerData().pi.RequireScalingOrPhasing() &&
+           display->ForcedScalingWithGpu());
+ }
+diff --git a/compositor/GenericLayerMapperCompositionPlannerTest.cpp b/compositor/GenericLayerMapperCompositionPlannerTest.cpp
+index 7611087..277c1d5 100644
+--- a/compositor/GenericLayerMapperCompositionPlannerTest.cpp
++++ b/compositor/GenericLayerMapperCompositionPlannerTest.cpp
+@@ -212,6 +212,69 @@ TEST(GenericLayerMapperCompositionPlannerTest,
+   EXPECT_FALSE(composition.cursor_plane_validated);
+ }
+ 
++// Video under an RGBA window, with HasPlaneForLayer() answering for the
++// video (e.g. false for BT.2020 YCbCr on planes that only convert BT.601/709).
++class GenericLayerMapperVideoPlaneTest : public ::testing::Test {
++ protected:
++  CompositionPlanner::ValidatedComposition Plan(bool video_has_plane) {
++    EXPECT_CALL(mock_display_, GetOrderLayersByZPos())
++        .WillOnce(Return(std::vector<const HwcLayer*>{&video_, &window_}));
++    EXPECT_CALL(mock_display_, HasPlaneForLayer(_))
++        .WillRepeatedly([video_has_plane](const LayerData& layer) {
++          return video_has_plane || layer.bi->format != DRM_FORMAT_NV12;
++        });
++    EXPECT_CALL(mock_display_, GetFlatCon()).WillRepeatedly(Return(nullptr));
++    EXPECT_CALL(mock_display_, CtmByGpu()).WillRepeatedly(Return(false));
++    EXPECT_CALL(mock_display_, ForcedScalingWithGpu())
++        .WillRepeatedly(Return(false));
++    EXPECT_CALL(mock_display_, GetNumAvailablePlanes())
++        .WillRepeatedly(Return(4));
++    EXPECT_CALL(mock_display_, GetCursorPlane())
++        .WillRepeatedly(Return(nullptr));
++    EXPECT_CALL(mock_display_, TestComposition(_))
++        .WillRepeatedly(Return(true));
++
++    GenericLayerMapperCompositionPlanner planner;
++    return planner.ValidateDisplay(&mock_display_);
++  }
++
++  MockCompositorDisplay mock_display_;
++  HwcLayer video_ = CompositorTestUtils::CreateLayer(
++      &mock_display_,
++      IRect{.left = 0, .top = 0, .right = 1920, .bottom = 1080},
++      /*z_order=*/0, CompositionType::kDevice, kOpaque, DRM_FORMAT_NV12);
++  HwcLayer window_ = CompositorTestUtils::CreateLayer(
++      &mock_display_,
++      IRect{.left = 0, .top = 0, .right = 1920, .bottom = 1080},
++      /*z_order=*/1, CompositionType::kDevice);
++};
++
++TEST_F(GenericLayerMapperVideoPlaneTest, NoPlaneForYuvMeansClientUpFront) {
++  auto composition = Plan(/*video_has_plane=*/false);
++
++  // The video goes to the GPU up front instead of being offered to the planes
++  // (with a plane it would be the device underlay, see below), and the frame
++  // is not flattened. This planner leaves the window on the client target too:
++  // LeftoverLayerMapper does not map leftovers once a client layer exists.
++  EXPECT_EQ(composition.composition_types,
++            (CompositionPlanner::CompositionTypeMap{
++                {&video_, CompositionType::kClient},
++                {&window_, CompositionType::kClient}}));
++  EXPECT_EQ(composition.flatten_reason,
++            CompositionPlanner::FlattenReason::kNone);
++}
++
++TEST_F(GenericLayerMapperVideoPlaneTest, YuvWithPlaneIsDeviceComposited) {
++  auto composition = Plan(/*video_has_plane=*/true);
++
++  EXPECT_EQ(composition.composition_types,
++            (CompositionPlanner::CompositionTypeMap{
++                {&video_, CompositionType::kDevice},
++                {&window_, CompositionType::kDevice}}));
++  EXPECT_EQ(composition.flatten_reason,
++            CompositionPlanner::FlattenReason::kNone);
++}
++
+ TEST(GenericLayerMapperCompositionPlannerTest, SingleLayerAndCursor) {
+   GenericLayerMapperCompositionPlanner planner;
+   MockCompositorDisplay mock_display;
+diff --git a/compositor/ICompositorDisplay.h b/compositor/ICompositorDisplay.h
+index 0e6df24..fe3ed8f 100644
+--- a/compositor/ICompositorDisplay.h
++++ b/compositor/ICompositorDisplay.h
+@@ -43,6 +43,12 @@ class ICompositorDisplay {
+   virtual size_t GetNumAvailablePlanes() const = 0;
+   virtual std::shared_ptr<BindingOwner<DrmPlane>> GetCursorPlane() const = 0;
+ 
++  // Whether any plane this display can use is able to scan out the layer
++  // (format, transform, blending, YCbCr encoding and range).
++  virtual bool HasPlaneForLayer(const LayerData & /*layer*/) const {
++    return true;
++  }
++
+   virtual bool TestComposition(
+       CompositionPlanner::ValidatedComposition &composition) const = 0;
+ 
+diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
+index 7f3b7ee..6930730 100644
+--- a/hwc/HwcDisplay.cpp
++++ b/hwc/HwcDisplay.cpp
+@@ -39,6 +39,7 @@
+ #include "drm/DrmDisplayPipeline.h"
+ #include "drm/DrmFbImporter.h"
+ #include "drm/DrmHwc.h"
++#include "drm/DrmPlane.h"
+ #include "drm/VSyncWorker.h"
+ #include "hwc/HwcLayer.h"
+ #include "stats/DisplayConfigurationResultReporter.h"
+@@ -1263,6 +1264,13 @@ std::shared_ptr<BindingOwner<DrmPlane>> HwcDisplay::GetCursorPlane() const {
+   return pipeline_->GetUsablePlanes().second;
+ }
+ 
++bool HwcDisplay::HasPlaneForLayer(const LayerData &layer) const {
++  auto planes = pipeline_->GetUsablePlanes().first;
++  return std::any_of(planes.begin(), planes.end(), [&layer](const auto &plane) {
++    return plane->Get()->IsValidForLayer(&layer);
++  });
++}
++
+ bool HwcDisplay::CtmByGpu() const {
+   if (color_transform_is_identity_)
+     return false;
+diff --git a/hwc/HwcDisplay.h b/hwc/HwcDisplay.h
+index efbeb49..e404dce 100644
+--- a/hwc/HwcDisplay.h
++++ b/hwc/HwcDisplay.h
+@@ -232,6 +232,7 @@ class HwcDisplay : public ICompositorDisplay {
+ 
+   size_t GetNumAvailablePlanes() const override;
+   std::shared_ptr<BindingOwner<DrmPlane>> GetCursorPlane() const override;
++  bool HasPlaneForLayer(const LayerData &layer) const override;
+ 
+   bool CtmByGpu() const override;
+ 

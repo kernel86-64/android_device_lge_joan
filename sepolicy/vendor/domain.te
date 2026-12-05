@@ -4,15 +4,21 @@ allow { appdomain surfaceflinger bootanim system_server cameraserver mediaserver
 # Linux 7.3 memfd_create FMQ MessageQueue / MemoryHeapBase (tmpfs)
 allow { surfaceflinger system_server cameraserver audioserver mediaserver mediaextractor mediacodec mediaswcodec } tmpfs:file rw_file_perms;
 allow mediaswcodec { system_server_tmpfs appdomain_tmpfs mediaserver_tmpfs }:file rw_file_perms;
+# Codec2 BufferPool hands each client's FMQ (memfd) to the codec service, so
+# the Venus HAL needs the same access, plus map, or registerSender fails and
+# no input buffer reaches the hardware decoder.
+allow mediacodec { system_server_tmpfs appdomain_tmpfs mediaserver_tmpfs }:file { rw_file_perms map };
 allow audioserver { appdomain_tmpfs system_server_tmpfs }:file { read write getattr map };
 allow system_server audioserver_tmpfs:file { read write getattr map };
+# The HIDL memory allocator sizes each memfd it creates with ftruncate. Its
+# memfds are plain tmpfs, and without write every allocation fails, including
+# AudioFlinger's effect buffers, so no audio effect can be set up.
+allow hal_allocator_server tmpfs:file write;
 
 # NuPlayer receives MediaBufferGroup and AudioTrack memfds from the extractor
 # and audio services. Linux 7.3 labels them with their creators' tmpfs types.
 allow mediaserver { mediaextractor_tmpfs audioserver_tmpfs }:file { read write getattr map };
 
-# Codec2 BufferPool2 imports memfd MessageQueues from apps and NuPlayer.
-allow mediacodec { appdomain_tmpfs mediaserver_tmpfs }:file { read write getattr map };
 allow appdomain { cameraserver_tmpfs audioserver_tmpfs mediaserver_tmpfs mediaextractor_tmpfs surfaceflinger_tmpfs tmpfs }:file { read write getattr map };
 typeattribute cameraserver_tmpfs mlstrustedobject;
 typeattribute audioserver_tmpfs mlstrustedobject;

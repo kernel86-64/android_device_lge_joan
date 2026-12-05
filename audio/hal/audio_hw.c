@@ -92,7 +92,7 @@ struct joan_stream_out {
     audio_devices_t devices;
     bool standby;
     uint64_t frames_written;
-    uint64_t frames_presented_base; /* frames written before the current pcm */
+    uint64_t frames_presented; /* last presentation position reported */
 };
 
 struct joan_stream_in {
@@ -285,7 +285,6 @@ static int do_out_standby(struct joan_stream_out *out)
             pcm_close(out->pcm);
             out->pcm = NULL;
         }
-        out->frames_presented_base = out->frames_written;
         out->standby = true;
         set_out_route(adev, NULL);
     }
@@ -484,24 +483,41 @@ static int out_get_render_position(const struct audio_stream_out *stream __unuse
     return -ENOSYS;
 }
 
+/*
+ * Always report a position. While the PCM is not running (standby, prepared
+ * but not yet started, or recovering from an underrun) tinyalsa has no
+ * timestamp, and returning an error makes AudioFlinger keep its last kernel
+ * timestamp - on the first writes after standby that is one from the previous
+ * playback, minutes old, and it reaches AudioTrack clients. Report the last
+ * position at the current time instead: it does not move until the hardware
+ * runs, which is also how AudioFlinger detects the start of the stream.
+ */
 static int out_get_presentation_position(const struct audio_stream_out *stream,
                                          uint64_t *frames, struct timespec *timestamp)
 {
     struct joan_stream_out *out = (struct joan_stream_out *)stream;
+    const unsigned int buffer_frames = out->config.period_size * out->config.period_count;
     unsigned int avail;
-    int ret = -ENODATA;
 
     pthread_mutex_lock(&out->lock);
-    if (out->pcm && pcm_get_htimestamp(out->pcm, &avail, timestamp) == 0) {
-        uint64_t queued = out->config.period_size * out->config.period_count - avail;
+    if (out->pcm && pcm_get_htimestamp(out->pcm, &avail, timestamp) == 0 &&
+        avail <= buffer_frames) {
+        uint64_t queued = buffer_frames - avail;
 
-        if (out->frames_written >= queued) {
-            *frames = out->frames_written - queued;
-            ret = 0;
+        /* never report a position older than one already reported */
+        if (out->frames_written >= queued &&
+            out->frames_written - queued >= out->frames_presented) {
+            out->frames_presented = out->frames_written - queued;
+            *frames = out->frames_presented;
+            pthread_mutex_unlock(&out->lock);
+            return 0;
         }
     }
+
+    clock_gettime(CLOCK_MONOTONIC, timestamp);
+    *frames = out->frames_presented;
     pthread_mutex_unlock(&out->lock);
-    return ret;
+    return 0;
 }
 
 static int out_add_audio_effect(const struct audio_stream *stream __unused,
