@@ -11,8 +11,8 @@ allow system_server audioserver_tmpfs:file { read write getattr map };
 # and audio services. Linux 7.3 labels them with their creators' tmpfs types.
 allow mediaserver { mediaextractor_tmpfs audioserver_tmpfs }:file { read write getattr map };
 
-# Codec2 BufferPool2 imports app-created memfd MessageQueue descriptors.
-allow mediacodec appdomain_tmpfs:file { read write getattr map };
+# Codec2 BufferPool2 imports memfd MessageQueues from apps and NuPlayer.
+allow mediacodec { appdomain_tmpfs mediaserver_tmpfs }:file { read write getattr map };
 allow appdomain { cameraserver_tmpfs audioserver_tmpfs mediaserver_tmpfs mediaextractor_tmpfs surfaceflinger_tmpfs tmpfs }:file { read write getattr map };
 typeattribute cameraserver_tmpfs mlstrustedobject;
 typeattribute audioserver_tmpfs mlstrustedobject;
