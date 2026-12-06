@@ -438,7 +438,7 @@ PRODUCT_VENDOR_PROPERTIES += \
     persist.vendor.data.iwlan.enable=false \
     persist.vendor.cne.feature=0 \
     persist.vendor.dpm.feature=0 \
-    ro.telephony.default_network=10 \
+    ro.telephony.default_network=10,10 \
     telephony.lteOnCdmaDevice=1
 
 PRODUCT_SYSTEM_EXT_PROPERTIES += \

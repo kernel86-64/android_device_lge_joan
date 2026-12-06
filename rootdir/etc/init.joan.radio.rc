@@ -28,14 +28,29 @@ on post-fs-data
     write /data/vendor/netmgr/recovery/recovery_info ""
     chown radio radio /data/vendor/netmgr/recovery/recovery_info
 
+on post-fs-data && property:ro.boot.vendor.lge.dsds=dsds
+    setprop persist.radio.multisim.config dsds
+
 on boot
     mkdir /dev/socket/netmgr 0750 radio radio
+    mkdir /dev/socket/qmux_radio 0770 radio radio
     write /proc/sys/net/core/rmem_max 16777216
     write /proc/sys/net/core/wmem_max 8388608
     setprop ro.telephony.call_ring.multiple false
     start vendor.qcrild
 
+on boot && property:ro.boot.vendor.lge.dsds=dsds
+    setprop persist.radio.multisim.config dsds
+    start vendor.qcrild2
+
 service vendor.qcrild /vendor/bin/hw/qcrild
+    class main
+    user radio
+    disabled
+    group radio cache inet misc audio log readproc wakelock oem_2901
+    capabilities BLOCK_SUSPEND NET_ADMIN NET_RAW
+
+service vendor.qcrild2 /vendor/bin/hw/qcrild -c 2
     class main
     user radio
     disabled
