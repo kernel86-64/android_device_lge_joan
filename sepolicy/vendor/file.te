@@ -14,3 +14,5 @@ type sysfs_joan_tof, fs_type, sysfs_type;
 type sysfs_kgsl_devfreq, fs_type, sysfs_type;
 type sysfs_joan_fpc, fs_type, sysfs_type;
 type vendor_proc_swappiness, proc_type, fs_type;
+type vendor_sysfs_soc, fs_type, sysfs_type;
+type vendor_location_socket, file_type;

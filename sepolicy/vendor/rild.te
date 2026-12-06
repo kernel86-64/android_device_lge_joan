@@ -6,3 +6,4 @@ allow rild netmgrd:unix_stream_socket connectto;
 allow rild rild_socket:dir { search getattr };
 allow rild rild_socket:sock_file write;
 set_prop(rild, vendor_joan_prop)
+allow rild vendor_sysfs_soc:file r_file_perms;

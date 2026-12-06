@@ -5,3 +5,4 @@ init_daemon_domain(joan_sns_reg)
 allow joan_sns_reg self:qipcrtr_socket create_socket_perms_no_ioctl;
 allow joan_sns_reg mnt_vendor_file:dir r_dir_perms;
 allow joan_sns_reg mnt_vendor_file:file r_file_perms;
+dontaudit joan_sns_reg kmsg_debug_device:chr_file write;

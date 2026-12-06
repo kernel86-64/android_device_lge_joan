@@ -31,3 +31,5 @@ binder_call(netmgrd, netd)
 allow netutils_wrapper netmgrd:fd use;
 allow netutils_wrapper netmgrd:fifo_file { read write getattr };
 allow netmgrd self:netlink_xfrm_socket { create bind read write getattr getopt setopt nlmsg_read };
+set_prop(netmgrd, vendor_joan_prop)
+allow netmgrd vendor_sysfs_soc:file r_file_perms;

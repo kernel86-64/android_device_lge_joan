@@ -64,3 +64,6 @@ genfscon sysfs /devices/platform/soc@0/17300000.remoteproc/wakeup u:object_r:sys
 genfscon sysfs /devices/platform/soc@0/4080000.remoteproc/remoteproc/remoteproc2/4080000.remoteproc:glink-edge/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/soc@0/10ab000.thermal/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/soc@0/18800000.wifi/wakeup u:object_r:sysfs_wakeup:s0
+
+# SoC ID sysfs for GNSS HAL
+genfscon sysfs /devices/soc0/soc_id u:object_r:vendor_sysfs_soc:s0

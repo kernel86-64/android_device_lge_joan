@@ -438,9 +438,15 @@ PRODUCT_VENDOR_PROPERTIES += \
     persist.vendor.data.iwlan.enable=false \
     persist.vendor.cne.feature=0 \
     persist.vendor.dpm.feature=0 \
-    ril.subscription.types=NV,RUIM \
     ro.telephony.default_network=10 \
     telephony.lteOnCdmaDevice=1
+
+PRODUCT_SYSTEM_EXT_PROPERTIES += \
+    bluetooth.gd.start_timeout=30000 \
+    bluetooth.gd.stop_timeout=30000 \
+    ro.bluetooth.ble_start_timeout_delay=40000 \
+    ro.bluetooth.ble_stop_timeout_delay=40000 \
+    ril.subscription.types=NV,RUIM
 
 # Power HAL profile (touch / launch boosts) for the mainline cpufreq and
 # GPU devfreq nodes; adapted from the 22.2 joan profile
