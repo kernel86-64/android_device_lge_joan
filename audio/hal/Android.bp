@@ -7,13 +7,18 @@ cc_library_shared {
     name: "audio.primary.joan",
     relative_install_path: "hw",
     vendor: true,
-    srcs: ["audio_hw.c"],
+    srcs: [
+        "audio_hw.c",
+        "qcril_am_bridge.cpp",
+    ],
     header_libs: ["libhardware_headers"],
     shared_libs: [
         "libaudioroute",
         "libcutils",
+        "libhidlbase",
         "liblog",
         "libtinyalsa",
+        "libutils",
     ],
     cflags: ["-Wall", "-Werror"],
 }

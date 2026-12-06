@@ -34,6 +34,8 @@
 #include <system/audio.h>
 #include <tinyalsa/asoundlib.h>
 
+#include "qcril_am_bridge.h"
+
 #define MIXER_XML_PATH "/vendor/etc/mixer_paths.xml"
 #define CARD_NAME "LGV30"
 
@@ -45,6 +47,15 @@
 #define VOICE_SESSION_MMODE1 0
 #define VOICE_SESSION_MMODE2 1
 #define VOICE_SESSION_VOICE  2
+
+#define VOICE_VSID_MMODE1   0x11C05000U
+#define VOICE_VSID_MMODE2   0x11DC5000U
+#define VOICE_VSID_VOICE1   0x10C01000U
+#define VOICE_VSID_VOICE2   0x10DC1000U
+#define VOICE_VSID_VOLTE    0x10C02000U
+
+#define VOICE_CALL_INACTIVE 1
+#define VOICE_CALL_ACTIVE   2
 
 #define VOICE_RX_PORT_SLIMBUS_0 0
 #define VOICE_RX_PORT_TERT_MI2S 1
@@ -78,6 +89,9 @@ struct joan_audio_device {
     audio_devices_t voice_out_device;
     float voice_volume;
     int voice_session;
+    int vsid_state_mmode1;
+    int vsid_state_mmode2;
+    void *qcril_am;
     struct joan_stream_out *output;
     struct joan_stream_in *input;
 };
@@ -1084,6 +1098,73 @@ static void adev_close_output_stream(struct audio_hw_device *dev,
 /* Device settings use the primary HAL so routing changes share the PCM lock.
  * Never flip the DAC pins under a running stream: the next write reopens it.
  */
+static int vsid_to_session(uint32_t vsid)
+{
+    switch (vsid) {
+    case VOICE_VSID_MMODE1:
+    case VOICE_VSID_VOICE1:
+    case VOICE_VSID_VOLTE:
+        return VOICE_SESSION_MMODE1;
+    case VOICE_VSID_MMODE2:
+    case VOICE_VSID_VOICE2:
+        return VOICE_SESSION_MMODE2;
+    default:
+        return -1;
+    }
+}
+
+static void handle_vsid_params_locked(struct joan_audio_device *adev,
+                                      struct str_parms *parms)
+{
+    char vsid_str[32];
+    int call_state;
+    unsigned long raw_vsid;
+    uint32_t vsid;
+    char *end = NULL;
+    int sess;
+    int desired = -1;
+
+    if (str_parms_get_str(parms, "vsid", vsid_str, sizeof(vsid_str)) < 0 ||
+        str_parms_get_int(parms, "call_state", &call_state) < 0)
+        return;
+
+    raw_vsid = strtoul(vsid_str, &end, 0);
+    if (end == vsid_str || *end != '\0')
+        return;
+
+    vsid = (uint32_t)raw_vsid;
+    ALOGI("voice call param: vsid=%#x (%u) call_state=%d (session=%d active=%d)",
+          vsid, vsid, call_state, adev->voice_session, adev->voice_active);
+
+    sess = vsid_to_session(vsid);
+    if (sess == VOICE_SESSION_MMODE1)
+        adev->vsid_state_mmode1 = call_state;
+    else if (sess == VOICE_SESSION_MMODE2)
+        adev->vsid_state_mmode2 = call_state;
+
+    if (call_state == VOICE_CALL_ACTIVE && sess >= 0) {
+        desired = sess;
+    } else if (call_state == VOICE_CALL_INACTIVE) {
+        if (adev->vsid_state_mmode1 == VOICE_CALL_ACTIVE)
+            desired = VOICE_SESSION_MMODE1;
+        else if (adev->vsid_state_mmode2 == VOICE_CALL_ACTIVE)
+            desired = VOICE_SESSION_MMODE2;
+    }
+
+    if (desired >= 0 && desired != adev->voice_session) {
+        adev->voice_session = desired;
+        if (adev->voice_active) {
+            int sret = set_voice_kctl_int(adev, "Voice Session", adev->voice_session);
+            if (sret == 0) {
+                apply_voice_volume_locked(adev);
+                apply_voice_mic_mute_locked(adev);
+            }
+            ALOGI("voice call: switched active q6voice session -> %d (ret=%d)",
+                  adev->voice_session, sret);
+        }
+    }
+}
+
 static int adev_set_parameters(struct audio_hw_device *dev, const char *kvpairs)
 {
     struct joan_audio_device *adev = (struct joan_audio_device *)dev;
@@ -1099,6 +1180,7 @@ static int adev_set_parameters(struct audio_hw_device *dev, const char *kvpairs)
     if (!parms)
         return -ENOMEM;
     pthread_mutex_lock(&adev->lock);
+    handle_vsid_params_locked(adev, parms);
     if (str_parms_get_int(parms, "joan_quad_dac", &enabled) >= 0) {
         if (enabled != 0 && enabled != 1) {
             ret = -EINVAL;
@@ -1158,6 +1240,15 @@ static char *adev_get_parameters(const struct audio_hw_device *dev, const char *
         return strdup("");
     }
     pthread_mutex_lock(&adev->lock);
+    if (str_parms_has_key(query, "all_call_states")) {
+        char buf[128];
+        snprintf(buf, sizeof(buf), "%u:%d,%u:%d,",
+                 VOICE_VSID_MMODE1, adev->vsid_state_mmode1,
+                 VOICE_VSID_MMODE2, adev->vsid_state_mmode2);
+        str_parms_add_str(reply, "all_call_states", buf);
+    }
+    if (str_parms_has_key(query, "audio_mode"))
+        str_parms_add_int(reply, "audio_mode", adev->mode);
     if (str_parms_has_key(query, "joan_quad_dac"))
         str_parms_add_int(reply, "joan_quad_dac", adev->quad_dac);
     if (str_parms_has_key(query, "joan_dac_available")) {
@@ -1363,10 +1454,41 @@ static int adev_dump(const audio_hw_device_t *device __unused, int fd __unused)
     return 0;
 }
 
+static int32_t joan_qcril_set_params(void *ctx, const char *kvpairs)
+{
+    struct audio_hw_device *dev = (struct audio_hw_device *)ctx;
+
+    if (!dev || !kvpairs)
+        return -EINVAL;
+    return adev_set_parameters(dev, kvpairs);
+}
+
+static void joan_qcril_get_params(void *ctx, const char *keys,
+                                  char *reply, size_t reply_len)
+{
+    struct audio_hw_device *dev = (struct audio_hw_device *)ctx;
+    char *res;
+
+    if (!dev || !reply || reply_len == 0)
+        return;
+
+    res = adev_get_parameters(dev, keys ? keys : "");
+    if (res) {
+        snprintf(reply, reply_len, "%s", res);
+        free(res);
+    } else {
+        reply[0] = '\0';
+    }
+}
+
 static int adev_close(hw_device_t *device)
 {
     struct joan_audio_device *adev = (struct joan_audio_device *)device;
 
+    if (adev->qcril_am) {
+        qcril_am_bridge_stop(adev->qcril_am);
+        adev->qcril_am = NULL;
+    }
     pthread_mutex_lock(&adev->lock);
     stop_voice_call_locked(adev);
     pthread_mutex_unlock(&adev->lock);
@@ -1415,6 +1537,8 @@ static int adev_open(const hw_module_t *module, const char *name, hw_device_t **
     adev->voice_out_device = AUDIO_DEVICE_OUT_EARPIECE;
     adev->voice_volume = 0.8f;
     adev->voice_session = VOICE_SESSION_MMODE1;
+    adev->vsid_state_mmode1 = VOICE_CALL_INACTIVE;
+    adev->vsid_state_mmode2 = VOICE_CALL_INACTIVE;
 
     /*
      * Without a sound card (ADSP or codec not up) keep running with no
@@ -1423,6 +1547,10 @@ static int adev_open(const hw_module_t *module, const char *name, hw_device_t **
      */
     if (ensure_routes(adev) != 0)
         ALOGW("audio card not ready; streams will retry route initialization");
+
+    adev->qcril_am = qcril_am_bridge_start(&adev->hw_device,
+                                           joan_qcril_set_params,
+                                           joan_qcril_get_params);
 
     *device = &adev->hw_device.common;
     return 0;

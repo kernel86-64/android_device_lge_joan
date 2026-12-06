@@ -1,2 +1,6 @@
 # Audio HAL FMQ memfd_create (tmpfs on Linux 7.3)
 allow hal_audio_default tmpfs:file rw_file_perms;
+
+# Receive active voice call VSID updates from qcrild (slot1/slot2)
+allow hal_audio_default hal_qcril_am_hwservice:hwservice_manager find;
+binder_call(hal_audio_default, rild)

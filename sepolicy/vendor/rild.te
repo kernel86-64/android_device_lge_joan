@@ -8,3 +8,5 @@ allow rild rild_socket:sock_file create_file_perms;
 allow rild self:unix_stream_socket { create_stream_socket_perms connectto };
 set_prop(rild, vendor_joan_prop)
 allow rild vendor_sysfs_soc:file r_file_perms;
+add_hwservice(rild, hal_qcril_am_hwservice)
+binder_call(rild, hal_audio_default)
