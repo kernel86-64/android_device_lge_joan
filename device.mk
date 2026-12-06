@@ -155,6 +155,7 @@ PRODUCT_VENDOR_PROPERTIES += \
     vendor.gralloc.disable_ubwc=0 \
     vendor.hwc.drm.device=/dev/dri/joan-display \
     ro.vendor.hwc.use_overlay_planes=1 \
+    ro.vendor.hwc.drm.max_planes=6 \
     debug.hwui.renderer=skiagl \
     debug.renderengine.backend=skiaglthreaded \
     ro.surface_flinger.max_frame_buffer_acquired_buffers=3
@@ -444,7 +445,8 @@ PRODUCT_VENDOR_PROPERTIES += \
 # Power HAL profile (touch / launch boosts) for the mainline cpufreq and
 # GPU devfreq nodes; adapted from the 22.2 joan profile
 PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/power/powerhint.json:$(TARGET_COPY_OUT_VENDOR)/etc/powerhint.json
+    $(LOCAL_PATH)/power/powerhint.json:$(TARGET_COPY_OUT_VENDOR)/etc/powerhint.json \
+    $(LOCAL_PATH)/power/task_profiles.json:$(TARGET_COPY_OUT_VENDOR)/etc/task_profiles.json
 PRODUCT_SOONG_NAMESPACES += \
     hardware/google/interfaces \
     hardware/google/pixel \

@@ -2,3 +2,6 @@
 r_dir_file(kernel, firmware_file)
 r_dir_file(kernel, vendor_file)
 allow kernel { firmware_file vendor_file }:system firmware_load;
+
+# kworker verifies regulatory.db.p7s against cfg80211's .builtin_regdb_keys keyring
+allow kernel vendor_modprobe:key { search view read };

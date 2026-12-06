@@ -1,3 +1,9 @@
 # Allow vendor_init to set vendor.joan.* properties and wait on device nodes
 set_prop(vendor_init, vendor_joan_prop)
 allow vendor_init { tee_device ion_device sg_device }:chr_file getattr;
+
+# init.joan.rc scheduler & VM tuning (sched_util_clamp_min_rt_default, swappiness, watermarks)
+allow vendor_init proc_sched:file w_file_perms;
+allow vendor_init proc_watermark_boost_factor:file w_file_perms;
+allow vendor_init proc_watermark_scale_factor:file w_file_perms;
+allow vendor_init vendor_proc_swappiness:file w_file_perms;

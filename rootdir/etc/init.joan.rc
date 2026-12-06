@@ -58,12 +58,12 @@ on post-fs-data
     mkdir /data/vendor/tmp 0770 system system
     mkdir /data/vendor/tmp/tqftpserv 0770 system system
     mkdir /data/vendor/time 0770 system system
-    # The IPA firmware is only reachable through /vendor/firmware symlinks
-    # into firmware_mnt, which late-fs mounts. Loading it from "on init"
-    # fails the probe with -ENOENT and, because the module stays loaded, the
-    # device is never re-probed; the modem then has no data path and its
-    # IPA callback times out. Load it here, before joan_rprocs starts MPSS.
-    exec u:r:vendor_modprobe:s0 -- /vendor/bin/modprobe -d /vendor/lib/modules ipa
+    # IPA firmware lives under /vendor/firmware, and cfg80211 loads
+    # regulatory.db from there too (and registers nl80211 before wificond
+    # starts); loading cfg80211 built-in runs before /vendor is mounted and fails
+    # with -ENOENT. Loading ipa fails with -ENOENT before late-fs and the module
+    # stays loaded without re-probing, breaking modem data.
+    exec u:r:vendor_modprobe:s0 -- /vendor/bin/modprobe -a -d /vendor/lib/modules ipa cfg80211
     # Start only after /data is mounted; capture existing log buffers as well.
     start joan_bootlog
 

@@ -40,7 +40,9 @@ allow hal_wifi_supplicant_default self:capability { setuid setgid };
 # Mount /mnt/vendor/persist, /vendor/firmware_mnt, and fsck persist in Enforcing
 allow init mnt_vendor_file:dir mounton;
 allow init { firmware_file vendor_file }:dir mounton;
+allow init sysfs_devices_block:file w_file_perms;
 allow fsck persist_block_device:blk_file rw_file_perms;
+r_dir_file(fsck, sysfs_devices_block)
 
 # Chromium/WebView isolated renderer ASHMEM_SET_PROT_MASK ioctl on Linux 7.3 memfd
 allow isolated_app appdomain_tmpfs:file ioctl;

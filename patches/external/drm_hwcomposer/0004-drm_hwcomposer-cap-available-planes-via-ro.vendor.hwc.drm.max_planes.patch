@@ -1,0 +1,60 @@
+diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
+index 6930730..552fdcd 100644
+--- a/hwc/HwcDisplay.cpp
++++ b/hwc/HwcDisplay.cpp
+@@ -1257,7 +1257,9 @@ void HwcDisplay::ApplyCommitChanges(const AtomicCommitArgs &a_args,
+ }
+ 
+ size_t HwcDisplay::GetNumAvailablePlanes() const {
+-  return pipeline_->GetUsablePlanes().first.size();
++  auto count = pipeline_->GetUsablePlanes().first.size();
++  auto max_planes = Properties::MaxPlanes();
++  return (max_planes > 0 && max_planes < count) ? max_planes : count;
+ }
+ 
+ std::shared_ptr<BindingOwner<DrmPlane>> HwcDisplay::GetCursorPlane() const {
+diff --git a/utils/properties.cpp b/utils/properties.cpp
+index f8063a9..3228427 100644
+--- a/utils/properties.cpp
++++ b/utils/properties.cpp
+@@ -16,6 +16,7 @@
+ 
+ #include "properties.h"
+ 
++#include <cstdlib>
+ #include <string>
+ 
+ #include <android-base/properties.h>
+@@ -168,4 +169,12 @@ auto Properties::DropDrmMasterAfterInit() -> bool {
+   return (property_get_bool("ro.vendor.hwc.drop_drm_master", 0) != 0);
+ }
+ 
++auto Properties::MaxPlanes() -> size_t {
++  char buf[PROPERTY_VALUE_MAX] = {};
++  property_get("ro.vendor.hwc.drm.max_planes", buf, "0");
++  char *end = nullptr;
++  unsigned long val = std::strtoul(buf, &end, 10);
++  return (end != buf && *end == '\0') ? static_cast<size_t>(val) : 0;
++}
++
+ }  // namespace android::drm_hwcomposer
+diff --git a/utils/properties.h b/utils/properties.h
+index 1c9b182..3559a50 100644
+--- a/utils/properties.h
++++ b/utils/properties.h
+@@ -16,6 +16,7 @@
+ 
+ #pragma once
+ 
++#include <cstddef>
+ #include <optional>
+ #include <string>
+ 
+@@ -31,6 +32,7 @@ class Properties {
+   static auto IsPresentFenceNotReliable() -> bool;
+   static auto InternalDisplayNames() -> std::string;
+   static auto UseOverlayPlanes() -> bool;
++  static auto MaxPlanes() -> size_t;
+   static auto ScaleWithGpu() -> bool;
+   static auto EnableVirtualDisplay() -> bool;
+   static auto GetCtmHandling() -> CtmHandling;

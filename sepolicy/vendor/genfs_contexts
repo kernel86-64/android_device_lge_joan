@@ -31,3 +31,36 @@ genfscon sysfs /devices/platform/soc@0/c175000.i2c/i2c-2/2-0061/power_supply u:o
 # Thermal zones (/sys/class/thermal -> /sys/devices/virtual/thermal)
 genfscon sysfs /devices/virtual/thermal u:object_r:sysfs_thermal:s0
 genfscon sysfs /class/thermal u:object_r:sysfs_thermal:s0
+
+# VM swappiness tuning from vendor_init
+genfscon proc /sys/vm/swappiness u:object_r:vendor_proc_swappiness:s0
+
+# IPA & WLAN net sysfs (netmgrd rps_cpus, etc.)
+genfscon sysfs /devices/platform/soc@0/1e40000.ipa/net u:object_r:sysfs_net:s0
+genfscon sysfs /devices/platform/soc@0/18800000.wifi/net u:object_r:sysfs_net:s0
+
+# UFS block devices (init discard_max_bytes, vold, dumpstate)
+genfscon sysfs /devices/platform/soc@0/1da4000.ufshc/host0/target0:0:0/0:0:0:0/block u:object_r:sysfs_devices_block:s0
+genfscon sysfs /devices/platform/soc@0/1da4000.ufshc/host0/target0:0:0/0:0:0:1/block u:object_r:sysfs_devices_block:s0
+genfscon sysfs /devices/platform/soc@0/1da4000.ufshc/host0/target0:0:0/0:0:0:2/block u:object_r:sysfs_devices_block:s0
+genfscon sysfs /devices/platform/soc@0/1da4000.ufshc/host0/target0:0:0/0:0:0:3/block u:object_r:sysfs_devices_block:s0
+genfscon sysfs /devices/platform/soc@0/1da4000.ufshc/host0/target0:0:0/0:0:0:4/block u:object_r:sysfs_devices_block:s0
+genfscon sysfs /devices/platform/soc@0/1da4000.ufshc/host0/target0:0:0/0:0:0:5/block u:object_r:sysfs_devices_block:s0
+genfscon sysfs /devices/platform/soc@0/1da4000.ufshc/host0/target0:0:0/0:0:0:6/block u:object_r:sysfs_devices_block:s0
+
+# Remaining wakeup sources for system_suspend
+genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-00/800f000.spmi:pmic@0:rtc@6000/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-00/800f000.spmi:pmic@0:rtc@6000/rtc/rtc0/alarmtimer.0.auto/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-00/800f000.spmi:pmic@0:pon@800/800f000.spmi:pmic@0:pon@800:pwrkey/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-02/800f000.spmi:pmic@2:charger@1000/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-02/800f000.spmi:pmic@2:typec@1300/power_supply/tcpm-source-psy-800f000.spmi:pmic@2:typec@1300/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-02/800f000.spmi:pmic@2:charger@1000/power_supply/pmi8998-charger/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-02/800f000.spmi:pmic@2:fuel-gauge@4000/power_supply/qcom-battery/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/gpio-keys/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/fp_fpc1020/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/1e40000.ipa/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/5800000.remoteproc/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/17300000.remoteproc/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/4080000.remoteproc/remoteproc/remoteproc2/4080000.remoteproc:glink-edge/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/10ab000.thermal/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/18800000.wifi/wakeup u:object_r:sysfs_wakeup:s0
