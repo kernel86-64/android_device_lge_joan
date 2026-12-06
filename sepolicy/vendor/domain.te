@@ -45,3 +45,6 @@ allow fsck persist_block_device:blk_file rw_file_perms;
 # Chromium/WebView isolated renderer ASHMEM_SET_PROT_MASK ioctl on Linux 7.3 memfd
 allow isolated_app appdomain_tmpfs:file ioctl;
 allowxperm isolated_app appdomain_tmpfs:file ioctl 0x7705;
+
+# Allow apps and services to read kernel thermal zones (e.g. AIDA64, system monitors)
+r_dir_file({ domain -isolated_app_all }, sysfs_thermal);
