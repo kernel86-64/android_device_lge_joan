@@ -46,6 +46,7 @@ BOARD_KERNEL_CMDLINE := \
     firmware_class.path=/vendor/firmware \
     loop.max_part=7 \
     msm.separate_gpu_kms=1 \
+    kpti=off \
     log_buf_len=4M \
     loglevel=4 \
     androidboot.joan.logcat_kmsg=0
