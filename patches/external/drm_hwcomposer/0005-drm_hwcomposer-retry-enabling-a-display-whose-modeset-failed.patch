@@ -1,0 +1,112 @@
+drm_hwcomposer: retry enabling a display whose modeset failed
+
+When the modeset in HwcDisplay::Init() fails, no config becomes active.
+getActiveConfig() then returns an error, SetPowerMode() enables the CRTC
+without a mode and every later frame fails too, so the display stays
+black until it is unplugged. On joan this happens to a USB-C monitor
+when the panel still uses most of the DPU's bandwidth (-E2BIG).
+
+Fall back to the preferred config, so that the client gets the right
+size and SetPowerMode() repeats the modeset. If that fails as well, try
+again with each frame for as long as the display should be on.
+
+diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
+index 6930730..4b08dd2 100644
+--- a/hwc/HwcDisplay.cpp
++++ b/hwc/HwcDisplay.cpp
+@@ -165,7 +165,15 @@ auto HwcDisplay::GetCurrentConfig() const -> const HwcDisplayConfig * {
+ }
+ 
+ auto HwcDisplay::GetLastRequestedConfig() const -> const HwcDisplayConfig * {
+-  return GetConfig(staged_mode_config_id_.value_or(configs_.active_config_id));
++  const HwcDisplayConfig *config = GetConfig(
++      staged_mode_config_id_.value_or(configs_.active_config_id));
++  if (config != nullptr) {
++    return config;
++  }
++
++  // No config is active when the modeset in Init() failed. Report the config it
++  // asked for, so the client uses its size and SetPowerMode() tries it again.
++  return GetConfig(configs_.preferred_config_id);
+ }
+ 
+ const HwcDisplayConfig *HwcDisplay::GetNextConfig() const {
+@@ -239,6 +247,7 @@ HwcDisplay::ConfigError HwcDisplay::SetConfig(ConfigId config) {
+   }
+ 
+   ALOGV("Blocking config succeeded.");
++  retry_enable_ = false;
+   configs_.active_config_id = config;
+   staged_mode_config_id_.reset();
+   vsync_worker_->SetVsyncPeriodNs(new_config->mode.GetVSyncPeriodNs());
+@@ -308,8 +317,20 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
+                                        CompositionType::kClient);
+   }
+ 
+-  // Notify the flattening controller of a new frame.
+-  if (layers_.size() <= 1) {
++  // The display should be on, but the modeset to enable it failed, for example
++  // because the other displays left too little bandwidth. Try again.
++  if (retry_enable_) {
++    const HwcDisplayConfig *config = GetLastRequestedConfig();
++    if (config != nullptr && SetConfig(config->id) == ConfigError::kNone) {
++      ALOGI("Enabled display %d after an earlier failure.",
++            static_cast<int>(handle_));
++    }
++  }
++
++  // Notify the flattening controller of a new frame. While the display still
++  // has to be enabled, this also gets another frame, and so another attempt,
++  // once the screen content is static.
++  if (layers_.size() <= 1 && !retry_enable_) {
+     flatcon_->DisableFlattening();
+   } else {
+     flatcon_->NewFrame();
+@@ -606,6 +627,7 @@ HwcDisplay::Error HwcDisplay::SetPowerMode(PowerMode mode) {
+     return HwcDisplay::Error::kNone;
+   }
+   bool enabled = mode != PowerMode::kOff;
++  retry_enable_ = false;
+ 
+   // If the request is to enable the display, the CRTC is not active, and an
+   // active config is set, try to reconfigure the pipeline with SetConfig.
+@@ -618,6 +640,8 @@ HwcDisplay::Error HwcDisplay::SetPowerMode(PowerMode mode) {
+     if (last_requested_config) {
+       if (SetConfig(last_requested_config->id) != ConfigError::kNone) {
+         ALOGE("Failed to set config to re-enable display after teardown.");
++        // ValidateStagedComposition() tries again with the next frame.
++        retry_enable_ = true;
+         return HwcDisplay::Error::kBadParameter;
+       }
+     }
+@@ -668,6 +692,8 @@ void HwcDisplay::SetPipeline(std::shared_ptr<DrmDisplayPipeline> pipeline) {
+ }
+ 
+ void HwcDisplay::Deinit() {
++  retry_enable_ = false;
++
+   if (pipeline_ != nullptr) {
+     AtomicCommitArgs a_args{};
+     a_args.composition = std::make_shared<LayerToPlaneJoiningPlan>();
+diff --git a/hwc/HwcDisplay.h b/hwc/HwcDisplay.h
+index e404dce..4490be2 100644
+--- a/hwc/HwcDisplay.h
++++ b/hwc/HwcDisplay.h
+@@ -115,7 +115,7 @@ class HwcDisplay : public ICompositorDisplay {
+ 
+   // Get the config that was last requested through SetActiveConfig and similar
+   // functions. This may differ from the GetCurrentConfig if the config change
+-  // is queued up to take effect in the future.
++  // is queued up to take effect in the future, or if no config was set so far.
+   auto GetLastRequestedConfig() const -> const HwcDisplayConfig *;
+ 
+   // Get the config that will be active during the next commit. If a config
+@@ -356,6 +356,8 @@ class HwcDisplay : public ICompositorDisplay {
+ 
+   int64_t staged_mode_change_time_{};
+   std::optional<ConfigId> staged_mode_config_id_{};
++  // The client turned the display on, but the modeset for it failed.
++  bool retry_enable_ = false;
+ 
+   std::shared_ptr<DrmDisplayPipeline> pipeline_;
+ 
