@@ -30,8 +30,10 @@ on init
     # in their own init and their watchdogs reset them in a loop for minutes
     # (see rootdir/bin/joan_rprocs.sh). joan_rprocs loads them, and the QMI
     # clients that need them (ath10k, SLIMbus NGD), after boot_completed.
+    # typec_displayport enters DP alt mode on USB-C docks and adapters;
+    # ueventd doesn't load modules by alias here, so load it up front.
     exec u:r:vendor_modprobe:s0 -- /vendor/bin/modprobe -a -d /vendor/lib/modules \
-        hci_uart
+        hci_uart typec_displayport
     write /dev/cpuset/foreground/cpus 0-7
     write /dev/cpuset/background/cpus 0-3
     write /dev/cpuset/system-background/cpus 0-3
