@@ -215,13 +215,26 @@ static void handle_rrq(const char *buf, size_t len, struct sockaddr_qrtr *sq)
 	int ret;
 	int fd;
 
+	const char *end = buf + len;
+	size_t slen;
+
 	p = buf + 2;
+	if (p >= end)
+		return;
 
+	slen = strnlen(p, (size_t)(end - p));
+	if (p + slen >= end)
+		return;
 	filename = p;
-	p += strlen(p) + 1;
+	p += slen + 1;
 
+	if (p >= end)
+		return;
+	slen = strnlen(p, (size_t)(end - p));
+	if (p + slen >= end)
+		return;
 	mode = p;
-	p += strlen(p) + 1;
+	p += slen + 1;
 
 	if (strcasecmp(mode, "octet")) {
 		/* XXX: error */
@@ -231,17 +244,23 @@ static void handle_rrq(const char *buf, size_t len, struct sockaddr_qrtr *sq)
 
 	printf("[TQFTP] RRQ: %s (%s)\n", filename, mode);
 
-	if (p < buf + len) {
+	if (p < end) {
 		do_oack = true;
 
-		while (p < buf + len) {
-			/* XXX: ensure we're not running off the end */
+		while (p < end) {
+			slen = strnlen(p, (size_t)(end - p));
+			if (p + slen >= end)
+				return;
 			opt = p;
-			p += strlen(p) + 1;
+			p += slen + 1;
 
-			/* XXX: ensure we're not running off the end */
+			if (p >= end)
+				return;
+			slen = strnlen(p, (size_t)(end - p));
+			if (p + slen >= end)
+				return;
 			value = p;
-			p += strlen(p) + 1;
+			p += slen + 1;
 
 			if (!strcmp(opt, "blksize")) {
 				blksize = atoi(value);
@@ -270,6 +289,7 @@ static void handle_rrq(const char *buf, size_t len, struct sockaddr_qrtr *sq)
 	if (ret < 0) {
 		/* XXX: error */
 		printf("[TQFTP] unable to connect new qrtr socket to remote\n");
+		close(sock);
 		return;
 	}
 
@@ -277,6 +297,7 @@ static void handle_rrq(const char *buf, size_t len, struct sockaddr_qrtr *sq)
 	if (fd < 0) {
 		printf("[TQFTP] unable to open %s (%d), reject\n", filename, errno);
 		tftp_send_error(sock, 1, "file not found");
+		close(sock);
 		return;
 	}
 
@@ -286,6 +307,11 @@ static void handle_rrq(const char *buf, size_t len, struct sockaddr_qrtr *sq)
 	}
 
 	client = calloc(1, sizeof(*client));
+	if (!client) {
+		close(sock);
+		close(fd);
+		return;
+	}
 	client->sq = *sq;
 	client->sock = sock;
 	client->fd = fd;
@@ -309,17 +335,32 @@ static void handle_rrq(const char *buf, size_t len, struct sockaddr_qrtr *sq)
 	}
 }
 
-static void handle_wrq(const char *buf, size_t len __unused, struct sockaddr_qrtr *sq)
+static void handle_wrq(const char *buf, size_t len, struct sockaddr_qrtr *sq)
 {
 	struct tftp_client *client;
 	const char *filename;
 	const char *mode;
+	const char *end = buf + len;
+	const char *p = buf + 2;
+	size_t slen;
 	int sock;
 	int ret;
 	int fd;
 
-	filename = buf + 2;
-	mode = buf + 2 + strlen(filename) + 1;
+	if (p >= end)
+		return;
+	slen = strnlen(p, (size_t)(end - p));
+	if (p + slen >= end)
+		return;
+	filename = p;
+	p += slen + 1;
+
+	if (p >= end)
+		return;
+	slen = strnlen(p, (size_t)(end - p));
+	if (p + slen >= end)
+		return;
+	mode = p;
 
 	if (strcasecmp(mode, "octet")) {
 		/* XXX: error */
@@ -340,6 +381,7 @@ static void handle_wrq(const char *buf, size_t len __unused, struct sockaddr_qrt
 	if (sock < 0) {
 		/* XXX: error */
 		printf("[TQFTP] unable to create new qrtr socket, reject\n");
+		close(fd);
 		return;
 	}
 
@@ -347,10 +389,17 @@ static void handle_wrq(const char *buf, size_t len __unused, struct sockaddr_qrt
 	if (ret < 0) {
 		/* XXX: error */
 		printf("[TQFTP] unable to connect new qrtr socket to remote\n");
+		close(sock);
+		close(fd);
 		return;
 	}
 
 	client = calloc(1, sizeof(*client));
+	if (!client) {
+		close(sock);
+		close(fd);
+		return;
+	}
 	client->sq = *sq;
 	client->sock = sock;
 	client->fd = fd;
@@ -382,13 +431,15 @@ static int handle_reader(struct tftp_client *client)
 	int ret;
 
 	sl = sizeof(sq);
-	len = recvfrom(client->sock, buf, sizeof(buf), 0, (void *)&sq, &sl);
+	len = recvfrom(client->sock, buf, sizeof(buf) - 1, 0, (void *)&sq, &sl);
 	if (len < 0) {
 		ret = -errno;
 		if (ret != -ENETRESET)
 			fprintf(stderr, "[TQFTP] recvfrom failed: %d\n", ret);
 		return -1;
 	}
+	if (len < 4)
+		return -1;
 
 	/* Drop unsolicited messages */
 	if (sq.sq_node != client->sq.sq_node ||
@@ -444,6 +495,8 @@ static int handle_writer(struct tftp_client *client)
 			fprintf(stderr, "[TQFTP] recvfrom failed: %d\n", ret);
 		return -1;
 	}
+	if (len < 4)
+		return -1;
 
 	/* Drop unsolicited messages */
 	if (sq.sq_node != client->sq.sq_node ||
@@ -553,31 +606,53 @@ int main(int argc __unused, char **argv __unused)
 			len = recvfrom(fd, buf, sizeof(buf), 0, (void *)&sq, &sl);
 			if (len < 0) {
 				ret = -errno;
-				if (ret != -ENETRESET)
-					fprintf(stderr, "[TQFTP] recvfrom failed: %d\n", ret);
+				if (ret == -EINTR || ret == -EAGAIN)
+					continue;
+				if (ret == -ENETRESET) {
+					list_for_each_entry_safe(client, next, &writers, node)
+						client_close_and_free(client);
+					list_for_each_entry_safe(client, next, &readers, node)
+						client_close_and_free(client);
+					close(fd);
+					fd = qrtr_open(0);
+					if (fd < 0 || qrtr_publish(fd, 4096, 1, 0) < 0) {
+						fprintf(stderr, "[TQFTP] failed to reopen qrtr socket\n");
+						return -ENETRESET;
+					}
+					continue;
+				}
+				fprintf(stderr, "[TQFTP] recvfrom failed: %d\n", ret);
 				return ret;
 			}
 
-			/* Ignore control messages */
+			/* Handle control messages */
 			if (sq.sq_port == QRTR_PORT_CTRL) {
 				ret = qrtr_decode(&pkt, buf, len, &sq);
 				if (ret < 0) {
 					fprintf(stderr, "[TQFTP] unable to decode qrtr packet\n");
-					return ret;
+					continue;
 				}
 
 				switch (pkt.type) {
 				case QRTR_TYPE_BYE:
-					// fprintf(stderr, "[TQFTP] got bye\n");
 					list_for_each_entry_safe(client, next, &writers, node) {
-						if (client->sq.sq_node == sq.sq_node)
+						if (client->sq.sq_node == pkt.node)
+							client_close_and_free(client);
+					}
+					list_for_each_entry_safe(client, next, &readers, node) {
+						if (client->sq.sq_node == pkt.node)
 							client_close_and_free(client);
 					}
 					break;
 				case QRTR_TYPE_DEL_CLIENT:
-					// fprintf(stderr, "[TQFTP] got del_client\n");
 					list_for_each_entry_safe(client, next, &writers, node) {
-						if (!memcmp(&client->sq, &sq, sizeof(sq)))
+						if (client->sq.sq_node == pkt.node &&
+						    client->sq.sq_port == pkt.port)
+							client_close_and_free(client);
+					}
+					list_for_each_entry_safe(client, next, &readers, node) {
+						if (client->sq.sq_node == pkt.node &&
+						    client->sq.sq_port == pkt.port)
 							client_close_and_free(client);
 					}
 					break;

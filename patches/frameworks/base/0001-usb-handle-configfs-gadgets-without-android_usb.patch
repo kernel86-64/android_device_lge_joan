@@ -7,7 +7,7 @@ diff --git a/services/usb/java/com/android/server/usb/UsbService.java b/services
 index ce7ae67..7b3b97c 100644
 --- a/services/usb/java/com/android/server/usb/UsbService.java
 +++ b/services/usb/java/com/android/server/usb/UsbService.java
-@@ -239,7 +239,13 @@ public class UsbService extends IUsbManager.Stub {
+@@ -239,7 +239,14 @@ public class UsbService extends IUsbManager.Stub {
              mAuthManager = new UsbAuthManager(context, mUserManager, mHostManager);
              mHostManager.setAuthManager(mAuthManager);
          }
@@ -17,7 +17,8 @@ index ce7ae67..7b3b97c 100644
 +        // too, otherwise function requests and UDC monitoring never start.
 +        final String usbController = SystemProperties.get("sys.usb.controller", "");
 +        final boolean hasUdc = !usbController.isEmpty()
-+                && new File("/sys/class/udc", usbController).isDirectory();
++                && (new File("/sys/class/udc", usbController).isDirectory()
++                    || new File("/config/usb_gadget").isDirectory());
 +        if (new File("/sys/class/android_usb").exists() || hasUdc) {
              mDeviceManager = new UsbDeviceManager(context, mAlsaManager, mSettingsManager,
                      mPermissionManager);

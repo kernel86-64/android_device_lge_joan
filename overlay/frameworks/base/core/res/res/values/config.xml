@@ -47,13 +47,19 @@
 
     <!-- Screen brightness used to dim the screen while dozing in a very low power state.
          May be less than the minimum allowed brightness setting
-         that can be set by the user. -->
-    <integer name="config_screenBrightnessDoze">2</integer>
-    <item name="config_screenBrightnessDozeFloat" format="float" type="dimen">0.003937</item>
+         that can be set by the user.
+         With HWC HLG encoding, 0.028 maps to sysfs 73 -> sw43402_blmap[73] = DBV 86
+         (~63.5 nits, matching downstream joan-common config_screenBrightnessDoze=105
+         -> DBV 85 / 62.31 nits), while staying below the 1-lux auto-brightness level
+         and matching the 20-lux indoor dim threshold. In dark rooms, DozeScreenBrightness
+         clamps AOD to the active screen brightness so it never brightens on sleep. -->
+    <integer name="config_screenBrightnessDoze">8</integer>
+    <item name="config_screenBrightnessDozeFloat" format="float" type="dimen">0.028</item>
 	
     <!-- Default screen brightness setting.
          Must be in the range specified by minimum and maximum. -->
-    <integer name="config_screenBrightnessSettingDefault">98</integer>
+    <integer name="config_screenBrightnessSettingDefault">15</integer>
+    <item name="config_screenBrightnessSettingDefaultFloat" format="float" type="dimen">0.055</item>
 
     <!-- Default screen brightness for VR setting. Default value: 0x8c => 140. -->
     <integer name="config_screenBrightnessForVrSettingDefault">140</integer>
@@ -85,8 +91,8 @@
          Wifi interfaces.  If the device doesn't want to support tethering over Wifi this
          should be empty.  An example would be "softap.*" -->
     <string-array translatable="false" name="config_tether_wifi_regexs">
-        <item>wlan0</item>
-        <item>softap0</item>
+        <item>wlan\\d</item>
+        <item>softap\\d</item>
     </string-array>
 
     <!-- List of regexpressions describing the interface (if any) that represent tetherable
@@ -375,6 +381,7 @@
         <item>1808</item>
         <item>2981</item>
         <item>5000</item>
+        <item>10000</item>
     </integer-array>
 
     <!-- Stability requirements in milliseconds for accepting a new brightness level.  This is used
@@ -382,8 +389,8 @@
          when adapting to brighter or darker environments.  This parameter controls how quickly
          brightness changes occur in response to an observed change in light level that exceeds the
          hysteresis threshold. -->
-    <integer name="config_autoBrightnessBrighteningLightDebounce">2000</integer>
-    <integer name="config_autoBrightnessDarkeningLightDebounce">4000</integer>
+    <integer name="config_autoBrightnessBrighteningLightDebounce">1500</integer>
+    <integer name="config_autoBrightnessDarkeningLightDebounce">3500</integer>
 
     <!-- Auto brightness uses floating-point linear levels in display_port_0.xml.
          Leave the obsolete downstream physical-nits calibration disabled. -->

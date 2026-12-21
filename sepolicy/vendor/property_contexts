@@ -5,3 +5,6 @@ persist.vendor.radio. u:object_r:vendor_joan_prop:s0
 ro.vendor.ril.        u:object_r:vendor_joan_prop:s0
 persist.vendor.net.   u:object_r:vendor_joan_prop:s0
 vendor.net.           u:object_r:vendor_joan_prop:s0
+persist.vendor.data.  u:object_r:vendor_joan_prop:s0
+vendor.data.          u:object_r:vendor_joan_prop:s0
+persist.vendor.audio.joan. u:object_r:vendor_joan_prop:s0

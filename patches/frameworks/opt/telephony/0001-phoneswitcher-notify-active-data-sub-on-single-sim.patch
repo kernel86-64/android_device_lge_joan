@@ -1,0 +1,38 @@
+From: LineageOS joan <joan@lineageos.org>
+Subject: [PATCH] PhoneSwitcher: notify active data sub on single-SIM ALLOW_DATA skip
+
+When PhoneSwitcher uses HAL_COMMAND_ALLOW_DATA (or falls back to it when
+IRadioConfig::setPreferredDataModem returns RADIO_NOT_AVAILABLE during
+asynchronous modem boot) on a single-SIM configuration (mActiveModemCount <= 1),
+sendRilCommands() skips setDataAllowed() and drops the EVENT_MODEM_COMMAND_DONE
+message without sending it.
+
+As a result, onDdsSwitchResponse() never runs and
+notifyPreferredDataSubIdChanged() is never invoked, leaving
+TelephonyRegistry.mActiveDataSubId at INVALID_SUBSCRIPTION_ID (-1). SystemUI
+then treats activeDataConnectionHasDataEnabled as false and displays a
+permanent exclamation mark on the mobile signal icon even when mobile data is
+enabled and connected.
+
+Complete the message locally for mPreferredDataPhoneId so onDdsSwitchResponse()
+runs and notifies TelephonyRegistry of the active data subscription ID.
+---
+ .../internal/telephony/data/PhoneSwitcher.java         | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/java/com/android/internal/telephony/data/PhoneSwitcher.java b/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
+--- a/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
++++ b/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
+@@ -1302,6 +1302,12 @@ public class PhoneSwitcher extends Handler {
+             // Skip ALLOW_DATA for single SIM device
+             if (mActiveModemCount > 1) {
+                 PhoneFactory.getPhone(phoneId).mCi.setDataAllowed(isPhoneActive(phoneId), message);
++            } else if (phoneId == mPreferredDataPhoneId) {
++                // Single-SIM modems do not need an explicit ALLOW_DATA command,
++                // but TelephonyRegistry and SystemUI still expect the active
++                // data subscription notification from onDdsSwitchResponse().
++                AsyncResult.forMessage(message);
++                message.sendToTarget();
+             }
+         } else if (phoneId == mPreferredDataPhoneId) {
+             // Only setPreferredDataModem if the phoneId equals to current mPreferredDataPhoneId

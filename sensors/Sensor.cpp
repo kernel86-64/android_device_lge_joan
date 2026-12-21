@@ -16,12 +16,16 @@
 #define LOG_TAG "GoogleIIOSensorSubHal"
 
 #include "Sensor.h"
+#include <fcntl.h>
 #include <hardware/sensors.h>
 #include <log/log.h>
+#include <unistd.h>
 #include <utils/SystemClock.h>
 #include <algorithm>
-#include <fstream>
+#include <cerrno>
 #include <cmath>
+#include <cstring>
+#include <fstream>
 
 namespace android {
 namespace hardware {
@@ -82,7 +86,7 @@ SensorBase::~SensorBase() {
 }
 
 bool SensorBase::isEnabled() const {
-    return mIsEnabled;
+    return mIsEnabled.load();
 }
 
 OperationMode SensorBase::getOperationMode() const {
@@ -92,30 +96,54 @@ OperationMode SensorBase::getOperationMode() const {
 HWSensorBase::~HWSensorBase() {
     // Finish polling while the derived object and its IIO resources still exist.
     mSensorThread.stopAndJoin();
-    close(mPollFdIio.fd);
+    std::lock_guard<std::mutex> iioLock(mIioMutex);
+    if (mPollFdIio.fd >= 0) {
+        close(mPollFdIio.fd);
+        mPollFdIio.fd = -1;
+    }
 }
 
 const SensorInfo& SensorBase::getSensorInfo() const {
     return mSensorInfo;
 }
 
-void HWSensorBase::batch(int32_t samplingPeriodNs) {
-    samplingPeriodNs =
-            std::clamp(samplingPeriodNs, mSensorInfo.minDelay * 1000, mSensorInfo.maxDelay * 1000);
-    if (mSamplingPeriodNs != samplingPeriodNs) {
-        unsigned int sampling_frequency = ns_to_frequency(samplingPeriodNs);
-        mSamplingPeriodNs = samplingPeriodNs;
-        const auto& avl = mIioData.sampling_freq_avl;
-        if (mIioData.sampling_freq_range) {
-            // A continuous range takes the requested rate itself.
-            set_sampling_frequency(mIioData.sysfspath,
-                                   std::clamp<double>(sampling_frequency, avl.front(), avl.back()));
-        } else if (!avl.empty()) {
-            // A list: the slowest rate at least as fast as requested.
-            auto low = std::lower_bound(avl.begin(), avl.end(), sampling_frequency);
-            if (low == avl.end()) --low;
-            set_sampling_frequency(mIioData.sysfspath, *low);
+void HWSensorBase::applySamplingPeriodLocked(int64_t samplingPeriodNs) {
+    if (samplingPeriodNs <= 0) return;
+    unsigned int sampling_frequency = ns_to_frequency(samplingPeriodNs);
+    const auto& avl = mIioData.sampling_freq_avl;
+    if (mIioData.sampling_freq_range && avl.size() >= 2) {
+        // A continuous range takes the requested rate itself.
+        set_sampling_frequency(mIioData.sysfspath,
+                               std::clamp<double>(sampling_frequency, avl.front(), avl.back()));
+    } else if (!avl.empty()) {
+        // A list: the slowest rate at least as fast as requested.
+        auto low = std::lower_bound(avl.begin(), avl.end(), sampling_frequency);
+        if (low == avl.end()) --low;
+        set_sampling_frequency(mIioData.sysfspath, *low);
+    }
+}
+
+std::string HWSensorBase::getIioSysfsPath() {
+    std::lock_guard<std::mutex> iioLock(mIioMutex);
+    return mIioData.sysfspath;
+}
+
+void HWSensorBase::batch(int64_t samplingPeriodNs) {
+    samplingPeriodNs = std::clamp<int64_t>(samplingPeriodNs,
+                                           static_cast<int64_t>(mSensorInfo.minDelay) * 1000,
+                                           static_cast<int64_t>(mSensorInfo.maxDelay) * 1000);
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> iioLock(mIioMutex);
+        if (mSamplingPeriodNs != samplingPeriodNs) {
+            mSamplingPeriodNs = samplingPeriodNs;
+            if (mPollFdIio.fd >= 0) {
+                applySamplingPeriodLocked(samplingPeriodNs);
+            }
+            changed = true;
         }
+    }
+    if (changed) {
         // Wake up the 'run' thread to check if a new event should be generated now
         mSensorThread.notifyAll();
     }
@@ -143,7 +171,14 @@ void HWSensorBase::activate(bool enable) {
     if (mIsEnabled != enable) {
         mIsEnabled = enable;
         if (enable) mLastScalar = -1.0f;
-        enable_sensor(mIioData.sysfspath, enable);
+        {
+            std::lock_guard<std::mutex> iioLock(mIioMutex);
+            if (enable && mPollFdIio.fd < 0) {
+                reconnectIioDeviceLocked();
+            } else if (mPollFdIio.fd >= 0) {
+                enable_sensor(mIioData.sysfspath, enable);
+            }
+        }
         if (enable) sendAdditionalInfoReport();
         mSensorThread.notifyAll();
     }
@@ -229,20 +264,124 @@ void HWSensorBase::processScanData(uint8_t* data, Event* evt) {
     evt->u.vec3.status = SensorStatus::ACCURACY_HIGH;
 }
 
+bool HWSensorBase::reconnectIioDeviceLocked() {
+    if (mPollFdIio.fd >= 0) {
+        close(mPollFdIio.fd);
+        mPollFdIio.fd = -1;
+    }
+
+    std::vector<iio_device_data> candidates;
+    const std::string targetName = mIioData.name;
+    const SensorType targetType = mIioData.type;
+    int err = load_iio_devices(DEFAULT_IIO_DIR, &candidates,
+                               [&](iio_device_data* candidate) -> bool {
+                                   if (!candidate || candidate->name != targetName) return false;
+                                   candidate->type = targetType;
+                                   return true;
+                               });
+    if (err != 0 || candidates.empty()) {
+        return false;
+    }
+
+    iio_device_data refreshed = candidates.front();
+    if (scan_elements(refreshed.sysfspath, &refreshed) != 0) {
+        return false;
+    }
+    if (refreshed.channelInfo.size() != mIioData.channelInfo.size()) {
+        return false;
+    }
+
+    {
+        std::ofstream clock(refreshed.sysfspath + "/current_timestamp_clock");
+        clock << "boottime";
+    }
+
+    std::string buffer_path = "/dev/iio:device" + std::to_string(refreshed.iio_dev_num);
+    int newFd = open(buffer_path.c_str(), O_RDONLY | O_NONBLOCK);
+    if (newFd < 0) {
+        return false;
+    }
+
+    mIioData = std::move(refreshed);
+    mScanSize = calculateScanSize();
+    mSensorRawData.resize(mScanSize);
+    mPollFdIio.fd = newFd;
+    mPollFdIio.events = POLLIN;
+    mPollFdIio.revents = 0;
+
+    applySamplingPeriodLocked(mSamplingPeriodNs);
+    if (mIsEnabled.load()) {
+        enable_sensor(mIioData.sysfspath, true);
+    }
+    ALOGI("Reconnected IIO sensor %s at %s (%s)", mIioData.name.c_str(),
+          mIioData.sysfspath.c_str(), buffer_path.c_str());
+    return true;
+}
+
 void HWSensorBase::pollForEvents() {
+    struct pollfd pfd;
+    bool needReconnectBackoff = false;
+    {
+        std::lock_guard<std::mutex> iioLock(mIioMutex);
+        if (mPollFdIio.fd < 0) {
+            if (!reconnectIioDeviceLocked()) {
+                needReconnectBackoff = true;
+            }
+        }
+        pfd = mPollFdIio;
+    }
+    if (needReconnectBackoff) {
+        // Avoid busy-spinning while SLPI is restarting (without holding mIioMutex).
+        usleep(500000);
+        return;
+    }
+
     // Wake up at least once a second so a disable or mode change is seen
     // even when an on-change sensor stays quiet.
-    int err = poll(&mPollFdIio, 1, 1000);
+    int err = poll(&pfd, 1, 1000);
     if (err < 0) {
-        ALOGE("Sensor %s poll returned %d", mIioData.name.c_str(), err);
+        if (errno != EINTR) {
+            ALOGE("Sensor %s poll returned %d (%s)", mSensorInfo.name.c_str(), err, strerror(errno));
+        }
         return;
     }
     if (err == 0) return;
 
-    if (mPollFdIio.revents & POLLIN) {
-        int read_size = read(mPollFdIio.fd, &mSensorRawData[0], mScanSize);
+    if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+        ALOGW("Sensor %s IIO buffer disconnected (revents=0x%x); releasing fd for SLPI recovery",
+              mSensorInfo.name.c_str(), pfd.revents);
+        {
+            std::lock_guard<std::mutex> iioLock(mIioMutex);
+            if (mPollFdIio.fd == pfd.fd && mPollFdIio.fd >= 0) {
+                close(mPollFdIio.fd);
+                mPollFdIio.fd = -1;
+            }
+        }
+        usleep(200000);
+        return;
+    }
+
+    if (pfd.revents & POLLIN) {
+        int read_size = read(pfd.fd, &mSensorRawData[0], mScanSize);
         if (read_size <= 0) {
-            ALOGE("%s: Failed to read data from iio char device.", mIioData.name.c_str());
+            if (read_size < 0 && (errno == EAGAIN || errno == EINTR)) {
+                return;
+            }
+            if (read_size == 0) {
+                ALOGW("%s: IIO char device read returned EOF; reconnecting",
+                      mSensorInfo.name.c_str());
+            } else {
+                ALOGW("%s: IIO char device read returned %d (%s); reconnecting",
+                      mSensorInfo.name.c_str(), read_size, strerror(errno));
+            }
+            {
+                std::lock_guard<std::mutex> iioLock(mIioMutex);
+                if (mPollFdIio.fd == pfd.fd && mPollFdIio.fd >= 0) {
+                    close(mPollFdIio.fd);
+                    mPollFdIio.fd = -1;
+                }
+            }
+            usleep(200000);
             return;
         }
 

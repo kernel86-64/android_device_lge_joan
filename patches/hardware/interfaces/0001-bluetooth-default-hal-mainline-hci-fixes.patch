@@ -5,10 +5,24 @@ stack: coordinated init deadlines and a disconnect-callback watcher fix in
 the async fd watcher.
 
 diff --git a/bluetooth/aidl/default/BluetoothHci.cpp b/bluetooth/aidl/default/BluetoothHci.cpp
-index f644380..63a36fb 100644
+index f644380..e4ec4bf 100644
 --- a/bluetooth/aidl/default/BluetoothHci.cpp
 +++ b/bluetooth/aidl/default/BluetoothHci.cpp
-@@ -154,8 +154,8 @@ void BluetoothHci::initialize(const std::shared_ptr<hal::IBluetoothHciCallbacks>
+@@ -144,7 +144,12 @@ void BluetoothHci::initialize(const std::shared_ptr<hal::IBluetoothHciCallbacks>
+ 
+     HalState old_state = HalState::READY;
+     {
+-        std::lock_guard<std::mutex> guard(mStateMutex);
++        std::unique_lock<std::mutex> guard(mStateMutex);
++        if (mState == HalState::CLOSING) {
++            ALOGI("initialize: waiting for previous close() to finish");
++            mStateCv.wait_for(guard, std::chrono::seconds(5),
++                              [this] { return mState != HalState::CLOSING; });
++        }
+         if (mState != HalState::READY) {
+             old_state = mState;
+         } else {
+@@ -154,8 +159,8 @@ void BluetoothHci::initialize(const std::shared_ptr<hal::IBluetoothHciCallbacks>
  
      if (old_state != HalState::READY) {
          ALOGE("initialize: Unexpected State %d", static_cast<int>(old_state));
@@ -18,22 +32,23 @@ index f644380..63a36fb 100644
      }
  
      mCb = cb;
-@@ -167,8 +167,13 @@ void BluetoothHci::initialize(const std::shared_ptr<hal::IBluetoothHciCallbacks>
+@@ -167,8 +172,14 @@ void BluetoothHci::initialize(const std::shared_ptr<hal::IBluetoothHciCallbacks>
          ALOGI("Unable to open Linux interface, trying default path.");
          mFd = getFdFromDevPath();
          if (mFd < 0) {
 -            mState = HalState::READY;
 +            {
 +                std::lock_guard<std::mutex> guard(mStateMutex);
++                mCb.reset();
 +                mState = HalState::READY;
++                mStateCv.notify_all();
 +            }
-+            mCb.reset();
              cb->initializationComplete(Status::UNABLE_TO_OPEN_INTERFACE);
 +            return;
          }
      }
  
-@@ -215,6 +220,7 @@ void BluetoothHci::close() {
+@@ -215,6 +226,7 @@ void BluetoothHci::close() {
          if (mState != HalState::ONE_CLIENT) {
              LOG_ALWAYS_FATAL_IF(mState == HalState::INITIALIZING, "mState is INITIALIZING");
              ALOGI("Already closed");
@@ -41,8 +56,36 @@ index f644380..63a36fb 100644
          }
          mState = HalState::CLOSING;
      }
+@@ -231,6 +243,7 @@ void BluetoothHci::close() {
+         std::lock_guard<std::mutex> guard(mStateMutex);
+         mState = HalState::READY;
+         mH4 = nullptr;
++        mStateCv.notify_all();
+     }
+ }
+ 
+diff --git a/bluetooth/aidl/default/BluetoothHci.h b/bluetooth/aidl/default/BluetoothHci.h
+index 3ededb9..579788a 100644
+--- a/bluetooth/aidl/default/BluetoothHci.h
++++ b/bluetooth/aidl/default/BluetoothHci.h
+@@ -18,6 +18,7 @@
+ 
+ #include <hal/ffi.h>
+ 
++#include <condition_variable>
+ #include <future>
+ #include <string>
+ 
+@@ -70,6 +71,7 @@ class BluetoothHci : public hal::IBluetoothHci {
+ 
+     // Don't close twice or open before close is complete
+     std::mutex mStateMutex;
++    std::condition_variable mStateCv;
+     enum class HalState {
+         READY,
+         INITIALIZING,
 diff --git a/bluetooth/aidl/default/net_bluetooth_mgmt.cpp b/bluetooth/aidl/default/net_bluetooth_mgmt.cpp
-index 703bc0b..fb95573 100644
+index 703bc0b..6902e0c 100644
 --- a/bluetooth/aidl/default/net_bluetooth_mgmt.cpp
 +++ b/bluetooth/aidl/default/net_bluetooth_mgmt.cpp
 @@ -25,6 +25,7 @@
@@ -68,7 +111,7 @@ index 703bc0b..fb95573 100644
              .hci_dev = HCI_DEV_NONE,
              .hci_channel = HCI_CHANNEL_CONTROL,
      };
-+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
++    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
  
      // Open and bind a socket to the bluetooth control interface in the
      // kernel driver, used to send control commands and receive control
@@ -99,32 +142,33 @@ index 703bc0b..fb95573 100644
          } while (ret == -1 && (errno == EINTR || errno == EAGAIN));
  
          // Poll failure, abandon.
-@@ -138,32 +148,45 @@ int NetBluetoothMgmt::waitHciDev(int hci_interface) {
+@@ -138,17 +148,18 @@ int NetBluetoothMgmt::waitHciDev(int hci_interface) {
              break;
          }
  
 -        // Read Index List completes immediately, so retrying before a timeout
 -        // would spin while no controller is registered.
--        if (ret == 0) {
++        // poll() only returns 0 at the deadline; the next iteration reports
++        // the timeout.
+         if (ret == 0) {
 -            if (write(fd, &cmd, 6) != 6) {
 -                ALOGE("error writing mgmt command: %s", strerror(errno));
 -                goto end;
 -            }
-+        // poll() only returns 0 at the deadline; the next iteration reports
-+        // the timeout.
-+        if (ret == 0 || (pollfd.revents & POLLIN) == 0) {
              continue;
          }
  
 -        // Spurious wakeup, try again.
--        if ((pollfd.revents & POLLIN) == 0) {
--            continue;
 +        if (pollfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
 +            ALOGE("bluetooth control socket closed or failed");
 +            ret = -1;
 +            break;
++        }
++
+         if ((pollfd.revents & POLLIN) == 0) {
+             continue;
          }
- 
+@@ -156,14 +167,30 @@ int NetBluetoothMgmt::waitHciDev(int hci_interface) {
          // Read the next control event.
          struct mgmt_pkt ev{};
          ret = read(fd, &ev, sizeof(ev));
@@ -156,7 +200,7 @@ index 703bc0b..fb95573 100644
  
              // Prefer the exact hci_interface
              for (int i = 0; i < data->num_controllers; i++) {
-@@ -213,7 +236,7 @@ int NetBluetoothMgmt::openRfkill() {
+@@ -213,7 +240,7 @@ int NetBluetoothMgmt::openRfkill() {
      for (;;) {
          struct rfkill_event event{};
          ssize_t res = read(fd, &event, sizeof(event));
@@ -165,7 +209,7 @@ index 703bc0b..fb95573 100644
              ALOGE("error reading rfkill events: %s", strerror(errno));
              break;
          }
-@@ -273,7 +296,7 @@ int NetBluetoothMgmt::openHci(int hci_interface) {
+@@ -273,7 +300,7 @@ int NetBluetoothMgmt::openHci(int hci_interface) {
      }
  
      // Open the raw HCI socket.
@@ -174,6 +218,41 @@ index 703bc0b..fb95573 100644
      if (fd < 0) {
          ALOGE("unable to open raw bluetooth socket: %s", strerror(errno));
          return -1;
+@@ -285,8 +312,17 @@ int NetBluetoothMgmt::openHci(int hci_interface) {
+             .hci_channel = HCI_CHANNEL_USER,
+     };
+ 
+-    // Bind the socket to the selected interface.
+-    if (bind(fd, (struct sockaddr*)&hci_addr, sizeof(hci_addr)) < 0) {
++    // Bind the socket to the selected interface; retry briefly if the kernel
++    // is finishing a transient HCI_INIT / HCI_CONFIG work item.
++    for (int attempt = 0;; ++attempt) {
++        if (bind(fd, (struct sockaddr*)&hci_addr, sizeof(hci_addr)) == 0) {
++            break;
++        }
++        if ((errno == EBUSY || errno == EAGAIN) && attempt < 25) {
++            ALOGW("bluetooth user channel busy, retrying (%d/25)", attempt + 1);
++            usleep(100 * 1000);
++            continue;
++        }
+         ALOGE("unable to bind bluetooth user channel: %s", strerror(errno));
+         ::close(fd);
+         return -1;
+diff --git a/bluetooth/aidl/default/net_bluetooth_mgmt.h b/bluetooth/aidl/default/net_bluetooth_mgmt.h
+index 9dbb74e..8759407 100644
+--- a/bluetooth/aidl/default/net_bluetooth_mgmt.h
++++ b/bluetooth/aidl/default/net_bluetooth_mgmt.h
+@@ -24,8 +24,8 @@ class NetBluetoothMgmt {
+   public:
+     NetBluetoothMgmt() {}
+     ~NetBluetoothMgmt() {
+-        ::close(rfkill_fd_);
+-        ::close(bt_fd_);
++        if (rfkill_fd_ != -1) ::close(rfkill_fd_);
++        if (bt_fd_ != -1) ::close(bt_fd_);
+     }
+ 
+     int openHci(int hci_interface = 0);
 diff --git a/bluetooth/async/async_fd_watcher.cc b/bluetooth/async/async_fd_watcher.cc
 index 028ca07..d10eab5 100644
 --- a/bluetooth/async/async_fd_watcher.cc

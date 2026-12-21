@@ -4,17 +4,28 @@ When the modeset in HwcDisplay::Init() fails, no config becomes active.
 getActiveConfig() then returns an error, SetPowerMode() enables the CRTC
 without a mode and every later frame fails too, so the display stays
 black until it is unplugged. On joan this happens to a USB-C monitor
-when the panel still uses most of the DPU's bandwidth (-E2BIG).
+when the panel still uses most of the DPU's bandwidth (-E2BIG) or when
+a preferred mode exceeds 2-lane DP link capacity.
 
-Fall back to the preferred config, so that the client gets the right
-size and SetPowerMode() repeats the modeset. If that fails as well, try
-again with each frame for as long as the display should be on.
+Try fallback modes during Init() before notifying SurfaceFlinger, associate
+sysfs panel backlights only with internal displays, and fall back to the
+preferred config when no config is active so SetPowerMode() and bounded
+ValidateStagedComposition() retries can enable the display.
 
 diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
-index 6930730..4b08dd2 100644
+index 552fdcd..9feb26d 100644
 --- a/hwc/HwcDisplay.cpp
 +++ b/hwc/HwcDisplay.cpp
-@@ -165,7 +165,15 @@ auto HwcDisplay::GetCurrentConfig() const -> const HwcDisplayConfig * {
+@@ -161,11 +161,23 @@ auto HwcDisplay::GetConfig(ConfigId config_id) const
+ }
+ 
+ auto HwcDisplay::GetCurrentConfig() const -> const HwcDisplayConfig * {
+-  return GetConfig(configs_.active_config_id);
++  const HwcDisplayConfig *config = GetConfig(configs_.active_config_id);
++  if (config != nullptr) {
++    return config;
++  }
++  return GetConfig(configs_.preferred_config_id);
  }
  
  auto HwcDisplay::GetLastRequestedConfig() const -> const HwcDisplayConfig * {
@@ -31,15 +42,16 @@ index 6930730..4b08dd2 100644
  }
  
  const HwcDisplayConfig *HwcDisplay::GetNextConfig() const {
-@@ -239,6 +247,7 @@ HwcDisplay::ConfigError HwcDisplay::SetConfig(ConfigId config) {
+@@ -239,6 +251,8 @@ HwcDisplay::ConfigError HwcDisplay::SetConfig(ConfigId config) {
    }
  
    ALOGV("Blocking config succeeded.");
 +  retry_enable_ = false;
++  retry_enable_attempts_ = 0;
    configs_.active_config_id = config;
    staged_mode_config_id_.reset();
    vsync_worker_->SetVsyncPeriodNs(new_config->mode.GetVSyncPeriodNs());
-@@ -308,8 +317,20 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
+@@ -308,8 +322,28 @@ auto HwcDisplay::ValidateStagedComposition() -> std::vector<ChangedLayer> {
                                         CompositionType::kClient);
    }
  
@@ -48,10 +60,18 @@ index 6930730..4b08dd2 100644
 +  // The display should be on, but the modeset to enable it failed, for example
 +  // because the other displays left too little bandwidth. Try again.
 +  if (retry_enable_) {
++    constexpr uint32_t kMaxPreferredRetries = 3;
 +    const HwcDisplayConfig *config = GetLastRequestedConfig();
 +    if (config != nullptr && SetConfig(config->id) == ConfigError::kNone) {
 +      ALOGI("Enabled display %d after an earlier failure.",
 +            static_cast<int>(handle_));
++    } else if (++retry_enable_attempts_ >= kMaxPreferredRetries) {
++      // Avoid silently switching CRTC resolution behind SurfaceFlinger's back
++      // (mode fallback is handled in Init() before hotplug notification) and
++      // stop issuing blocking modesets on every frame.
++      ALOGW("Giving up retrying modeset for display %d after %u attempts.",
++            static_cast<int>(handle_), retry_enable_attempts_);
++      retry_enable_ = false;
 +    }
 +  }
 +
@@ -62,34 +82,88 @@ index 6930730..4b08dd2 100644
      flatcon_->DisableFlattening();
    } else {
      flatcon_->NewFrame();
-@@ -606,6 +627,7 @@ HwcDisplay::Error HwcDisplay::SetPowerMode(PowerMode mode) {
+@@ -606,6 +640,8 @@ HwcDisplay::Error HwcDisplay::SetPowerMode(PowerMode mode) {
      return HwcDisplay::Error::kNone;
    }
    bool enabled = mode != PowerMode::kOff;
 +  retry_enable_ = false;
++  retry_enable_attempts_ = 0;
  
    // If the request is to enable the display, the CRTC is not active, and an
    // active config is set, try to reconfigure the pipeline with SetConfig.
-@@ -618,6 +640,8 @@ HwcDisplay::Error HwcDisplay::SetPowerMode(PowerMode mode) {
+@@ -618,7 +654,9 @@ HwcDisplay::Error HwcDisplay::SetPowerMode(PowerMode mode) {
      if (last_requested_config) {
        if (SetConfig(last_requested_config->id) != ConfigError::kNone) {
          ALOGE("Failed to set config to re-enable display after teardown.");
+-        return HwcDisplay::Error::kBadParameter;
 +        // ValidateStagedComposition() tries again with the next frame.
 +        retry_enable_ = true;
-         return HwcDisplay::Error::kBadParameter;
++        return HwcDisplay::Error::kNone;
        }
      }
-@@ -668,6 +692,8 @@ void HwcDisplay::SetPipeline(std::shared_ptr<DrmDisplayPipeline> pipeline) {
+   }
+@@ -668,6 +706,9 @@ void HwcDisplay::SetPipeline(std::shared_ptr<DrmDisplayPipeline> pipeline) {
  }
  
  void HwcDisplay::Deinit() {
 +  retry_enable_ = false;
++  retry_enable_attempts_ = 0;
 +
    if (pipeline_ != nullptr) {
      AtomicCommitArgs a_args{};
      a_args.composition = std::make_shared<LayerToPlaneJoiningPlan>();
+@@ -727,16 +768,17 @@ bool HwcDisplay::Init() {
+     }
+ #endif
+ 
+-    // Attempt to initialize backlight
+-    auto backlights = SysfsBacklightController::EnumerateBacklights();
+-    for (const auto &name : backlights) {
+-      // TODO(seanpaul): logic to associate backlight with connector
+-      backlight_controller_ = SysfsBacklightController::CreateInstanceFromName(
+-          name);
+-      if (backlight_controller_) {
+-        ALOGI("Associated backlight %s with display %d", name.c_str(),
+-              static_cast<int>(handle_));
+-        break;
++    // Only associate sysfs panel backlight with internal displays.
++    if (GetDisplayType() == DisplayType::kInternal) {
++      auto backlights = SysfsBacklightController::EnumerateBacklights();
++      for (const auto &name : backlights) {
++        backlight_controller_ =
++            SysfsBacklightController::CreateInstanceFromName(name);
++        if (backlight_controller_) {
++          ALOGI("Associated backlight %s with display %d", name.c_str(),
++                static_cast<int>(handle_));
++          break;
++        }
+       }
+     }
+   }
+@@ -758,7 +800,20 @@ bool HwcDisplay::Init() {
+ 
+   if (SetConfig(configs_.preferred_config_id) !=
+       HwcDisplay::ConfigError::kNone) {
+-    return false;
++    bool enabled_fallback = false;
++    for (const auto &[id, candidate] : configs_.hwc_configs) {
++      if (candidate.disabled || id == configs_.preferred_config_id)
++        continue;
++      if (SetConfig(id) == HwcDisplay::ConfigError::kNone) {
++        configs_.preferred_config_id = id;
++        enabled_fallback = true;
++        break;
++      }
++    }
++    if (!enabled_fallback) {
++      retry_enable_ = true;
++      return false;
++    }
+   }
+ 
+   if (!IsInHeadlessMode() && GetPipe().connector->Get()->IsInternal()) {
 diff --git a/hwc/HwcDisplay.h b/hwc/HwcDisplay.h
-index e404dce..4490be2 100644
+index e404dce..74ba8cf 100644
 --- a/hwc/HwcDisplay.h
 +++ b/hwc/HwcDisplay.h
 @@ -115,7 +115,7 @@ class HwcDisplay : public ICompositorDisplay {
@@ -101,12 +175,13 @@ index e404dce..4490be2 100644
    auto GetLastRequestedConfig() const -> const HwcDisplayConfig *;
  
    // Get the config that will be active during the next commit. If a config
-@@ -356,6 +356,8 @@ class HwcDisplay : public ICompositorDisplay {
+@@ -356,6 +356,9 @@ class HwcDisplay : public ICompositorDisplay {
  
    int64_t staged_mode_change_time_{};
    std::optional<ConfigId> staged_mode_config_id_{};
 +  // The client turned the display on, but the modeset for it failed.
 +  bool retry_enable_ = false;
++  uint32_t retry_enable_attempts_ = 0;
  
    std::shared_ptr<DrmDisplayPipeline> pipeline_;
  

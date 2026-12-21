@@ -18,6 +18,7 @@
 
 #include <android/hardware/sensors/2.1/types.h>
 #include <poll.h>
+#include <atomic>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -53,8 +54,8 @@ static constexpr unsigned int frequency_to_us(unsigned int x) {
     return (1E6 / x);
 }
 
-static constexpr unsigned int ns_to_frequency(unsigned int x) {
-    return (1E9 / x);
+static constexpr unsigned int ns_to_frequency(int64_t x) {
+    return static_cast<unsigned int>(1E9 / x);
 }
 
 // SCMI IIO driver gives sensor power in microwatts. Sensor HAL expects
@@ -75,7 +76,7 @@ class SensorBase {
     SensorBase(int32_t sensorHandle, ISensorsEventCallback* callback, SensorType type);
     virtual ~SensorBase();
     const SensorInfo& getSensorInfo() const;
-    virtual void batch(int32_t samplingPeriodNs) = 0;
+    virtual void batch(int64_t samplingPeriodNs) = 0;
     virtual void activate(bool enable) = 0;
     virtual Result flush();
     void setOperationMode(OperationMode mode);
@@ -91,7 +92,7 @@ class SensorBase {
     virtual void pollSensor() = 0;
     bool isWakeUpSensor();
 
-    bool mIsEnabled;
+    std::atomic<bool> mIsEnabled;
     int64_t mSamplingPeriodNs;
     SensorInfo mSensorInfo;
     ISensorsEventCallback* mCallback;
@@ -108,9 +109,10 @@ class HWSensorBase : public SensorBase {
                                      const struct iio_device_data& iio_data,
                                      const std::optional<std::vector<Configuration>>& config);
     ~HWSensorBase();
-    void batch(int32_t samplingPeriodNs);
+    void batch(int64_t samplingPeriodNs);
     void activate(bool enable);
     Result flush();
+    std::string getIioSysfsPath();
     struct iio_device_data mIioData;
 
   protected:
@@ -119,6 +121,8 @@ class HWSensorBase : public SensorBase {
   private:
     void idleLoop();
     void pollForEvents();
+    bool reconnectIioDeviceLocked();
+    void applySamplingPeriodLocked(int64_t samplingPeriodNs);
 
     static constexpr uint8_t LOCATION_X_IDX = 3;
     static constexpr uint8_t LOCATION_Y_IDX = 7;
@@ -127,6 +131,7 @@ class HWSensorBase : public SensorBase {
     static constexpr uint8_t ROTATION_Y_IDX = 1;
     static constexpr uint8_t ROTATION_Z_IDX = 2;
 
+    std::mutex mIioMutex;
     ssize_t mScanSize;
     struct pollfd mPollFdIio;
     std::vector<uint8_t> mSensorRawData;

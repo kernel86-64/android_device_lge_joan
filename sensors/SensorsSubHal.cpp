@@ -247,7 +247,7 @@ Return<void> SensorsSubHal::debug(const hidl_handle& fd, const hidl_vec<hidl_str
         stream << "handle: " << info.sensorHandle << std::endl;
         stream << "resolution: " << info.resolution << " minDelay: " << info.minDelay
                << " maxDelay:" << info.maxDelay << std::endl;
-        stream << "iio path" << hwSensor->mIioData.sysfspath << std::endl;
+        stream << "iio path" << hwSensor->getIioSysfsPath() << std::endl;
     }
 
     stream << std::endl;

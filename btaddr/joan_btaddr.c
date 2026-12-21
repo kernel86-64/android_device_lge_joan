@@ -36,6 +36,8 @@
 #define MGMT_OP_READ_UNCONF_INDEX_LIST 0x0036
 #define MGMT_OP_SET_PUBLIC_ADDRESS 0x0039
 #define MGMT_EV_CMD_COMPLETE 0x0001
+#define MGMT_EV_CMD_STATUS 0x0002
+#define MGMT_EV_INDEX_ADDED 0x0004
 
 #define SERIAL_FILE "/sys/devices/soc0/serial_number"
 #define WAIT_SECS 60
@@ -59,6 +61,8 @@ static int mgmt_cmd(int fd, uint16_t op, uint16_t index, const void *param,
 	struct mgmt_hdr *hdr = (struct mgmt_hdr *)buf;
 	struct pollfd pfd = { .fd = fd, .events = POLLIN };
 
+	*status = 0xff;
+
 	hdr->opcode = op;
 	hdr->index = index;
 	hdr->len = len;
@@ -72,7 +76,8 @@ static int mgmt_cmd(int fd, uint16_t op, uint16_t index, const void *param,
 
 		if (n < (ssize_t)(sizeof(*hdr) + 3))
 			continue;
-		if (hdr->opcode != MGMT_EV_CMD_COMPLETE ||
+		if ((hdr->opcode != MGMT_EV_CMD_COMPLETE &&
+		     hdr->opcode != MGMT_EV_CMD_STATUS) ||
 		    (buf[6] | buf[7] << 8) != op)
 			continue;
 		*status = buf[8];
@@ -100,6 +105,23 @@ static int has_hci0(int fd, uint16_t op)
 	return 0;
 }
 
+static int wait_hci0_added(int fd, int timeout_ms)
+{
+	uint8_t buf[512];
+	struct mgmt_hdr *hdr = (struct mgmt_hdr *)buf;
+	struct pollfd pfd = { .fd = fd, .events = POLLIN };
+
+	while (poll(&pfd, 1, timeout_ms) > 0) {
+		ssize_t n = read(fd, buf, sizeof(buf));
+
+		if (n < (ssize_t)sizeof(*hdr))
+			continue;
+		if (hdr->opcode == MGMT_EV_INDEX_ADDED && hdr->index == 0)
+			return 1;
+	}
+	return 0;
+}
+
 int main(void)
 {
 	struct sockaddr_hci addr = {
@@ -108,12 +130,14 @@ int main(void)
 		.hci_channel = HCI_CHANNEL_CONTROL,
 	};
 	unsigned long long serial;
-	uint8_t bdaddr[6], status;
+	uint8_t bdaddr[6], status = 0xff;
 	FILE *f;
 	int fd, i;
 
 	f = fopen(SERIAL_FILE, "r");
 	if (!f || fscanf(f, "%llu", &serial) != 1) {
+		if (f)
+			fclose(f);
 		ALOGE("cannot read %s", SERIAL_FILE);
 		return 1;
 	}
@@ -139,6 +163,12 @@ int main(void)
 			ALOGI("hci0 is already configured");
 			return 0;
 		}
+		/* hci0 is omitted from mgmt index lists while HCI_CHANNEL_USER owns it. */
+		if (!has_hci0(fd, MGMT_OP_READ_UNCONF_INDEX_LIST) &&
+		    access("/sys/class/bluetooth/hci0", F_OK) == 0 && i >= 2) {
+			ALOGI("hci0 is already active (owned by user channel)");
+			return 0;
+		}
 		if (has_hci0(fd, MGMT_OP_READ_UNCONF_INDEX_LIST))
 			break;
 		sleep(1);
@@ -154,14 +184,11 @@ int main(void)
 		return 1;
 	}
 
-	for (i = 0; i < 10; i++) {
-		if (has_hci0(fd, MGMT_OP_READ_INDEX_LIST)) {
-			ALOGI("hci0 configured as %02X:%02X:%02X:%02X:%02X:%02X",
-			      bdaddr[5], bdaddr[4], bdaddr[3], bdaddr[2],
-			      bdaddr[1], bdaddr[0]);
-			return 0;
-		}
-		sleep(1);
+	if (wait_hci0_added(fd, 10000) || has_hci0(fd, MGMT_OP_READ_INDEX_LIST)) {
+		ALOGI("hci0 configured as %02X:%02X:%02X:%02X:%02X:%02X",
+		      bdaddr[5], bdaddr[4], bdaddr[3], bdaddr[2],
+		      bdaddr[1], bdaddr[0]);
+		return 0;
 	}
 	ALOGE("address accepted but hci0 did not come back configured");
 	return 1;

@@ -28,18 +28,58 @@ on post-fs-data
     write /data/vendor/netmgr/recovery/recovery_info ""
     chown radio radio /data/vendor/netmgr/recovery/recovery_info
 
+# LG V30 Pie ABL passes bare `lge.dsds=dsds` (without `androidboot.`), so
+# `ro.boot.vendor.lge.dsds` is unset on Pie bootloaders. Match all known
+# dual-SIM bootloader indicators so H930DS/H930D activate DSDS reliably while
+# single-SIM variants (H930, US998, H932, etc.) stay single-SIM.
 on post-fs-data && property:ro.boot.vendor.lge.dsds=dsds
+    setprop persist.radio.multisim.config dsds
+
+on post-fs-data && property:ro.boot.vendor.lge.sim_num=2
+    setprop persist.radio.multisim.config dsds
+
+on post-fs-data && property:ro.boot.vendor.lge.model.name=LG-H930DS
+    setprop persist.radio.multisim.config dsds
+
+on post-fs-data && property:ro.boot.vendor.lge.model.name=LG-H930ds
+    setprop persist.radio.multisim.config dsds
+
+on post-fs-data && property:ro.boot.vendor.lge.model.name=LG-H930D
+    setprop persist.radio.multisim.config dsds
+
+on post-fs-data && property:ro.boot.vendor.lge.model.name=LG-H930d
     setprop persist.radio.multisim.config dsds
 
 on boot
     mkdir /dev/socket/netmgr 0750 radio radio
     mkdir /dev/socket/qmux_radio 0770 radio radio
+    chmod 2770 /dev/socket/qmux_radio
     write /proc/sys/net/core/rmem_max 16777216
     write /proc/sys/net/core/wmem_max 8388608
     setprop ro.telephony.call_ring.multiple false
     start vendor.qcrild
 
 on boot && property:ro.boot.vendor.lge.dsds=dsds
+    setprop persist.radio.multisim.config dsds
+    start vendor.qcrild2
+
+on boot && property:ro.boot.vendor.lge.sim_num=2
+    setprop persist.radio.multisim.config dsds
+    start vendor.qcrild2
+
+on boot && property:ro.boot.vendor.lge.model.name=LG-H930DS
+    setprop persist.radio.multisim.config dsds
+    start vendor.qcrild2
+
+on boot && property:ro.boot.vendor.lge.model.name=LG-H930ds
+    setprop persist.radio.multisim.config dsds
+    start vendor.qcrild2
+
+on boot && property:ro.boot.vendor.lge.model.name=LG-H930D
+    setprop persist.radio.multisim.config dsds
+    start vendor.qcrild2
+
+on boot && property:ro.boot.vendor.lge.model.name=LG-H930d
     setprop persist.radio.multisim.config dsds
     start vendor.qcrild2
 

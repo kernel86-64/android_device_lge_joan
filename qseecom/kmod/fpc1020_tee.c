@@ -22,7 +22,7 @@
 #include <linux/pm_wakeup.h>
 #include <linux/regulator/consumer.h>
 
-#define FPC_TTW_HOLD_TIME_MS	1000
+#define FPC_TTW_HOLD_TIME_MS	2000
 #define RESET_LOW_SLEEP_MIN_US	5000
 #define RESET_LOW_SLEEP_MAX_US	5100
 #define RESET_HIGH_SLEEP1_US	100
@@ -48,6 +48,8 @@ struct fpc1020_data {
 	struct mutex lock;
 	bool prepared;
 	bool vdd_enabled;
+	bool wakeup_capable;
+	bool irq_wake_enabled;
 	atomic_t wakeup_enabled;
 };
 
@@ -129,6 +131,7 @@ static int fpc_device_prepare(struct fpc1020_data *fpc, bool enable)
 		usleep_range(PWR_ON_SLEEP_MIN_US, PWR_ON_SLEEP_MAX_US);
 		select_pin_ctl(fpc, "fpc1020_reset_active");
 		gpiod_set_value_cansleep(fpc->rst_gpio, 1);
+		usleep_range(RESET_HIGH_SLEEP2_US, RESET_HIGH_SLEEP2_US + 100);
 		fpc->prepared = true;
 	} else if (!enable && fpc->prepared) {
 		select_pin_ctl(fpc, "fpc1020_reset_reset");
@@ -148,7 +151,8 @@ static ssize_t clk_enable_store(struct device *dev,
 {
 	return count;
 }
-static DEVICE_ATTR_WO(clk_enable);
+static struct device_attribute dev_attr_clk_enable =
+	__ATTR(clk_enable, 0220, NULL, clk_enable_store);
 
 static ssize_t pinctl_set_store(struct device *dev,
 				struct device_attribute *attr,
@@ -162,7 +166,8 @@ static ssize_t pinctl_set_store(struct device *dev,
 	mutex_unlock(&fpc->lock);
 	return rc ? rc : count;
 }
-static DEVICE_ATTR_WO(pinctl_set);
+static struct device_attribute dev_attr_pinctl_set =
+	__ATTR(pinctl_set, 0220, NULL, pinctl_set_store);
 
 static ssize_t regulator_enable_store(struct device *dev,
 				      struct device_attribute *attr,
@@ -175,6 +180,8 @@ static ssize_t regulator_enable_store(struct device *dev,
 
 	if (sscanf(buf, "%15[^,],%c", name, &op) != 2)
 		return -EINVAL;
+	if (strcmp(name, "vdd_io"))
+		return -EINVAL;
 	if (op != 'e' && op != 'd')
 		return -EINVAL;
 
@@ -183,7 +190,8 @@ static ssize_t regulator_enable_store(struct device *dev,
 	mutex_unlock(&fpc->lock);
 	return rc ? rc : count;
 }
-static DEVICE_ATTR_WO(regulator_enable);
+static struct device_attribute dev_attr_regulator_enable =
+	__ATTR(regulator_enable, 0220, NULL, regulator_enable_store);
 
 static ssize_t hw_reset_store(struct device *dev,
 			      struct device_attribute *attr,
@@ -200,7 +208,8 @@ static ssize_t hw_reset_store(struct device *dev,
 	mutex_unlock(&fpc->lock);
 	return rc ? rc : count;
 }
-static DEVICE_ATTR_WO(hw_reset);
+static struct device_attribute dev_attr_hw_reset =
+	__ATTR(hw_reset, 0220, NULL, hw_reset_store);
 
 static ssize_t device_prepare_store(struct device *dev,
 				    struct device_attribute *attr,
@@ -218,7 +227,8 @@ static ssize_t device_prepare_store(struct device *dev,
 
 	return rc ? rc : count;
 }
-static DEVICE_ATTR_WO(device_prepare);
+static struct device_attribute dev_attr_device_prepare =
+	__ATTR(device_prepare, 0220, NULL, device_prepare_store);
 
 static ssize_t wakeup_enable_show(struct device *dev,
 				  struct device_attribute *attr, char *buf)
@@ -236,16 +246,25 @@ static ssize_t wakeup_enable_store(struct device *dev,
 	ssize_t ret = count;
 
 	mutex_lock(&fpc->lock);
-	if (!strncmp(buf, "enable", 6) || buf[0] == '1')
+	if (!strncmp(buf, "enable", 6) || buf[0] == '1') {
 		atomic_set(&fpc->wakeup_enabled, 1);
-	else if (!strncmp(buf, "disable", 7) || buf[0] == '0')
+		if (fpc->wakeup_capable && !fpc->irq_wake_enabled) {
+			if (!enable_irq_wake(fpc->irq))
+				fpc->irq_wake_enabled = true;
+		}
+	} else if (!strncmp(buf, "disable", 7) || buf[0] == '0') {
 		atomic_set(&fpc->wakeup_enabled, 0);
-	else
+		if (fpc->irq_wake_enabled) {
+			disable_irq_wake(fpc->irq);
+			fpc->irq_wake_enabled = false;
+		}
+	} else {
 		ret = -EINVAL;
+	}
 	mutex_unlock(&fpc->lock);
 	return ret;
 }
-static DEVICE_ATTR(wakeup_enable, 0664, wakeup_enable_show,
+static DEVICE_ATTR(wakeup_enable, 0660, wakeup_enable_show,
 		   wakeup_enable_store);
 
 static ssize_t irq_show(struct device *dev,
@@ -261,9 +280,13 @@ static ssize_t irq_store(struct device *dev,
 			 struct device_attribute *attr,
 			 const char *buf, size_t count)
 {
+	struct fpc1020_data *fpc = dev_get_drvdata(dev);
+
+	if (count > 0 && buf[0] == '1' && atomic_read(&fpc->wakeup_enabled))
+		pm_wakeup_dev_event(fpc->dev, FPC_TTW_HOLD_TIME_MS, true);
 	return count;
 }
-static DEVICE_ATTR(irq, 0664, irq_show, irq_store);
+static DEVICE_ATTR(irq, 0660, irq_show, irq_store);
 
 static struct attribute *fpc1020_attrs[] = {
 	&dev_attr_pinctl_set.attr,
@@ -278,6 +301,11 @@ static struct attribute *fpc1020_attrs[] = {
 
 static const struct attribute_group fpc1020_attr_group = {
 	.attrs = fpc1020_attrs,
+};
+
+static const struct attribute_group *fpc1020_attr_groups[] = {
+	&fpc1020_attr_group,
+	NULL,
 };
 
 static irqreturn_t fpc1020_irq_handler(int irq, void *handle)
@@ -349,57 +377,56 @@ static int fpc1020_probe(struct platform_device *pdev)
 	if (fpc->irq < 0)
 		return dev_err_probe(dev, fpc->irq, "failed to get IRQ\n");
 
+	irqf = IRQF_TRIGGER_RISING | IRQF_ONESHOT | IRQF_NO_AUTOEN;
+	if (of_property_read_bool(dev->of_node, "fpc,enable-wakeup") ||
+	    of_property_read_bool(dev->of_node, "wakeup-source")) {
+		fpc->wakeup_capable = true;
+		device_init_wakeup(dev, true);
+	}
+
 	/*
 	 * Register under /sys/devices/virtual/input/ (parent == NULL) because
 	 * LG's fingerprint.msm8998.so scans /sys/devices/virtual/input/ for a
 	 * node with name == "fingerprint".
 	 */
 	fpc->input = input_allocate_device();
-	if (!fpc->input)
+	if (!fpc->input) {
+		device_init_wakeup(dev, false);
 		return -ENOMEM;
+	}
 
 	fpc->input->name = "fingerprint";
 	fpc->input->dev.init_name = "lge_fingerprint";
+	fpc->input->dev.groups = fpc1020_attr_groups;
 	input_set_drvdata(fpc->input, fpc);
-
-	rc = input_register_device(fpc->input);
-	if (rc) {
-		input_free_device(fpc->input);
-		return rc;
-	}
-
-	rc = sysfs_create_group(&fpc->input->dev.kobj, &fpc1020_attr_group);
-	if (rc)
-		goto err_unreg_input;
-
-	irqf = IRQF_TRIGGER_RISING | IRQF_ONESHOT;
-	if (of_property_read_bool(dev->of_node, "fpc,enable-wakeup")) {
-		irqf |= IRQF_NO_SUSPEND;
-		device_init_wakeup(dev, true);
-	}
 
 	rc = devm_request_threaded_irq(dev, fpc->irq, NULL,
 				       fpc1020_irq_handler, irqf,
 				       dev_name(dev), fpc);
 	if (rc)
-		goto err_rm_sysfs;
+		goto err_free_input;
 
-	enable_irq_wake(fpc->irq);
+	rc = input_register_device(fpc->input);
+	if (rc)
+		goto err_free_irq;
 
-	if (of_property_read_bool(dev->of_node, "fpc,enable-on-boot"))
+	enable_irq(fpc->irq);
+
+	if (of_property_read_bool(dev->of_node, "fpc,enable-on-boot")) {
 		fpc_device_prepare(fpc, true);
-
-	mutex_lock(&fpc->lock);
-	fpc_hw_reset(fpc);
-	mutex_unlock(&fpc->lock);
+		mutex_lock(&fpc->lock);
+		fpc_hw_reset(fpc);
+		mutex_unlock(&fpc->lock);
+	}
 
 	dev_info(dev, "fpc1020_tee ready (irq=%d)\n", fpc->irq);
 	return 0;
 
-err_rm_sysfs:
-	sysfs_remove_group(&fpc->input->dev.kobj, &fpc1020_attr_group);
-err_unreg_input:
-	input_unregister_device(fpc->input);
+err_free_irq:
+	devm_free_irq(dev, fpc->irq, fpc);
+err_free_input:
+	device_init_wakeup(dev, false);
+	input_free_device(fpc->input);
 	return rc;
 }
 
@@ -407,8 +434,15 @@ static void fpc1020_remove(struct platform_device *pdev)
 {
 	struct fpc1020_data *fpc = platform_get_drvdata(pdev);
 
-	disable_irq_wake(fpc->irq);
-	sysfs_remove_group(&fpc->input->dev.kobj, &fpc1020_attr_group);
+	mutex_lock(&fpc->lock);
+	fpc->wakeup_capable = false;
+	if (fpc->irq_wake_enabled) {
+		disable_irq_wake(fpc->irq);
+		fpc->irq_wake_enabled = false;
+	}
+	mutex_unlock(&fpc->lock);
+	devm_free_irq(&pdev->dev, fpc->irq, fpc);
+	device_init_wakeup(&pdev->dev, false);
 	input_unregister_device(fpc->input);
 	fpc_device_prepare(fpc, false);
 }

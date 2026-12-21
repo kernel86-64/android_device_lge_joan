@@ -1,19 +1,23 @@
 # The libcamera HAL drives the rear flash LED (torch and capture flash).
 allow hal_camera_default sysfs_joan_torch:dir r_dir_perms;
 allow hal_camera_default sysfs_joan_torch:file rw_file_perms;
-allow hal_camera_default sysfs_leds:dir search;
+allow hal_camera_default sysfs_joan_torch:lnk_file r_file_perms;
+allow hal_camera_default sysfs_leds:dir r_dir_perms;
+allow hal_camera_default sysfs_leds:lnk_file { getattr read };
 allow hal_camera_default sysfs:dir r_dir_perms;
 allow hal_camera_default sysfs:file r_file_perms;
 
-# V4L2 media/subdev nodes & VL53L0X laser AF sensor
+# V4L2 media/subdev nodes, BU24235 VCM firmware & VL53L0X laser AF sensor
 allow hal_camera_default video_device:chr_file { rw_file_perms lock };
 allow hal_camera_default ion_device:chr_file rw_file_perms;
 allow hal_camera_default tmpfs:file rw_file_perms;
+allow hal_camera_default cameraserver_tmpfs:file rw_file_perms;
+allow hal_camera_default self:capability sys_nice;
 allow hal_camera_default self:user_namespace create;
 allow hal_camera_default self:cap_userns sys_admin;
-allow hal_camera_default sysfs_joan_sensors:dir r_dir_perms;
-allow hal_camera_default sysfs_joan_sensors:file r_file_perms;
+# bu24235 calls request_firmware() lazily inside VIDIOC_S_CTRL in HAL context.
+allow hal_camera_default vendor_file:system firmware_load;
+r_dir_file(hal_camera_default, sysfs_joan_sensors)
+r_dir_file(hal_camera_default, sysfs_joan_tof)
 hal_client_domain(hal_camera_default, hal_graphics_allocator)
 get_prop(hal_camera_default, vendor_joan_prop)
-allow hal_camera_default sysfs_joan_tof:dir r_dir_perms;
-allow hal_camera_default sysfs_joan_tof:file r_file_perms;

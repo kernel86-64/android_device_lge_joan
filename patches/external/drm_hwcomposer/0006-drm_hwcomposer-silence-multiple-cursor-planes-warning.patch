@@ -1,0 +1,23 @@
+drm_hwcomposer: silence multiple cursor planes warning
+
+MSM8998 DPU exposes multiple cursor planes per CRTC; logging a warning
+on every GetUsablePlanes() call spams logcat on every frame.
+
+diff --git a/drm/DrmDisplayPipeline.cpp b/drm/DrmDisplayPipeline.cpp
+index 1c5b7e1..c51f157 100644
+--- a/drm/DrmDisplayPipeline.cpp
++++ b/drm/DrmDisplayPipeline.cpp
+@@ -154,12 +154,7 @@ auto DrmDisplayPipeline::GetUsablePlanes() const -> UsablePlanes {
+           planes.emplace_back(op);
+         }
+       } else if (plane->GetType() == DRM_PLANE_TYPE_CURSOR) {
+-        if (cursor) {
+-          ALOGW(
+-              "Encountered multiple cursor planes for CRTC %d. Ignoring "
+-              "plane %d",
+-              crtc->Get()->GetId(), plane->GetId());
+-        } else {
++        if (!cursor) {
+           cursor = plane->BindPipeline(this, true);
+         }
+       }

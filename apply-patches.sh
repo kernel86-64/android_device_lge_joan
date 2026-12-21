@@ -82,8 +82,8 @@ while IFS= read -r dir; do
     project=${dir#"$PATCHES"/}
     # The manifest now fetches the complete, pinned joan kernel.
     # Retain the historical ACK series for reference only.
-    if [[ $project == kernel/lge/joan-7.3 ]]; then
-        expected=$(python3 -c 'import sys,xml.etree.ElementTree as E; print(next(p.get("revision") for p in E.parse(sys.argv[1]).getroot().findall("project") if p.get("path") == "kernel/lge/joan-7.3"))' "$(dirname "$0")/local_manifest.xml")
+    if [[ $project == kernel/lge/joan ]]; then
+        expected=$(python3 -c 'import sys,xml.etree.ElementTree as E; print(next(p.get("revision") for p in E.parse(sys.argv[1]).getroot().findall("project") if p.get("path") == "kernel/lge/joan"))' "$(dirname "$0")/local_manifest.xml")
         if git -C "$TOP/$project" merge-base --is-ancestor "$expected" HEAD; then
             echo "pinned   $project ($expected)"
         else

@@ -8,7 +8,7 @@ import android.media.AudioManager;
 
 final class Controls {
     static final String ENABLED = "joan_quad_dac";
-    private final AudioManager audio;
+    final AudioManager audio;
     final SharedPreferences prefs;
 
     Controls(Context context) {
@@ -19,19 +19,29 @@ final class Controls {
 
     boolean wired() {
         for (AudioDeviceInfo d : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
-            if (d.getType() == AudioDeviceInfo.TYPE_WIRED_HEADSET
-                    || d.getType() == AudioDeviceInfo.TYPE_WIRED_HEADPHONES) return true;
+            int type = d.getType();
+            if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                    || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                    || type == AudioDeviceInfo.TYPE_LINE_ANALOG) return true;
         }
         return false;
     }
 
     boolean available() { return "1".equals(read("joan_dac_available")); }
     boolean enabled() { return "1".equals(read(ENABLED)); }
-    private String read(String key) {
+    String read(String key) {
         for (String field : audio.getParameters(key).split(";")) {
             if (field.startsWith(key + "=")) return field.substring(key.length() + 1);
         }
         return "";
+    }
+
+    int readInt(String key, int fallback) {
+        String val = read(key);
+        if (!val.isEmpty()) {
+            try { return Integer.parseInt(val); } catch (NumberFormatException ignored) {}
+        }
+        return prefs.getInt(key, fallback);
     }
 
     boolean setEnabled(boolean enabled) {
@@ -49,12 +59,9 @@ final class Controls {
     }
 
     void restore() {
-        audio.setParameters(ENABLED + "=" + (prefs.getBoolean(ENABLED, false) ? 1 : 0));
-        // Apply mixer settings only after the delayed ADSP sound card exists.
-        if (available()) {
-            audio.setParameters("joan_dac_filter=" + prefs.getInt("joan_dac_filter", 4)
-                    + ";joan_dac_type=" + prefs.getInt("joan_dac_type", 0)
-                    + ";joan_dac_volume=" + prefs.getInt("joan_dac_volume", 10));
-        }
+        audio.setParameters(ENABLED + "=" + (prefs.getBoolean(ENABLED, false) ? 1 : 0)
+                + ";joan_dac_filter=" + prefs.getInt("joan_dac_filter", 4)
+                + ";joan_dac_type=" + prefs.getInt("joan_dac_type", -1)
+                + ";joan_dac_volume=" + prefs.getInt("joan_dac_volume", 18));
     }
 }

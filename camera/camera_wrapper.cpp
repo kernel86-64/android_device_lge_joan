@@ -46,6 +46,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -59,6 +60,8 @@ constexpr int kVcmMacroPos = 420;
 constexpr int kVcmInfPos = 1023;
 constexpr int kVcmDefaultPos = 960;
 constexpr int kPipelineSkipFrames = 3;  // VFE + SoftISP latency after VCM stops
+constexpr const char* kFlashBrightnessSysfs = "/sys/class/leds/white:flash/brightness";
+constexpr uint32_t kMaxPrecaptureFlashFrames = 45;  // ~1.5s safety cap for untimed precapture LED
 
 using SetTorchStrengthFn = int (*)(const char*, int);
 using GetTorchStrengthFn = int (*)(const char*, int*);
@@ -67,6 +70,9 @@ struct CameraEntry {
     int raw_id = -1;
     int priority = 99;
     bool has_vcm = false;
+    bool has_flash = false;
+    int32_t default_torch_level = 1;
+    int32_t max_torch_level = 1;
     int32_t active_w = 0;
     int32_t active_h = 0;
     float focal_length = 0.0f;
@@ -85,6 +91,31 @@ bool g_mapped = false;
 std::string g_vcm_dev_path;
 std::string g_tof_sysfs_path;
 std::vector<CameraEntry> g_cameras;  // indexed by external camera id
+std::unordered_set<int> g_open_flash_cameras;  // open external IDs sharing rear flash
+int g_torch_owner_ext_id = -1;
+int g_torch_active_strength = 0;
+
+using TorchNotificationList = std::vector<std::pair<int, int>>;
+
+void force_flash_led_off_sysfs() {
+    int fd = open(kFlashBrightnessSysfs, O_WRONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        TEMP_FAILURE_RETRY(write(fd, "0", 1));
+        close(fd);
+    }
+}
+
+void dispatch_torch_notifications(const camera_module_callbacks_t* cb,
+                                  const TorchNotificationList& notes) {
+    if (!cb || !cb->torch_mode_status_change) {
+        return;
+    }
+    char buf[16];
+    for (const auto& kv : notes) {
+        snprintf(buf, sizeof(buf), "%d", kv.first);
+        cb->torch_mode_status_change(cb, buf, kv.second);
+    }
+}
 
 // ---- VCM (ROHM BU24235) & ToF (ST VL53L0X) discovery ----
 
@@ -260,19 +291,23 @@ FrameMetrics compute_frame_sharpness(buffer_handle_t handle,
               fd, flags, stride, width, height, format, size, offset);
     }
 
-    // Skip UBWC-compressed or secure buffers; libcamera SoftISP outputs linear.
+    // Skip UBWC-compressed or secure buffers; libcamera outputs linear buffers.
     constexpr uint32_t kFlagUbwcOrSecure = 0x08000000u | 0x00000400u;
     if ((flags & kFlagUbwcOrSecure) != 0 || fd < 0 || stride <= 0 ||
-        width <= 16 || height <= 16 || size <= 0 || offset < 0) {
+        stride < width || width <= 16 || height <= 16 || size <= 0 ||
+        offset < 0) {
         return out;
     }
 
     int bpp = 1;  // Y plane for YUV/NV12/YCbCr_420_888/IMPLEMENTATION_DEFINED
     if (format == HAL_PIXEL_FORMAT_RGBA_8888 ||
         format == HAL_PIXEL_FORMAT_RGBX_8888 ||
-        format == HAL_PIXEL_FORMAT_BGRA_8888) {
+        format == HAL_PIXEL_FORMAT_BGRA_8888 ||
+        format == HAL_PIXEL_FORMAT_RGBA_1010102) {
         bpp = 4;
-    } else if (format == HAL_PIXEL_FORMAT_BLOB) {
+    } else if (format == HAL_PIXEL_FORMAT_BLOB ||
+               format == HAL_PIXEL_FORMAT_RGB_888 ||
+               format == HAL_PIXEL_FORMAT_RGB_565) {
         return out;
     }
 
@@ -384,7 +419,12 @@ class AfController {
             current_pos_ = kVcmDefaultPos;
             target_pos_ = kVcmDefaultPos;
             hw_pos_ = kVcmDefaultPos;
-            vcm_moving_ = true;
+            hw_initialized_ = false;
+            stream_active_ = false;
+            ++stream_gen_;
+            vcm_permanent_error_ = false;
+            ioctl_error_streak_ = 0;
+            vcm_moving_ = false;
             vcm_stop_ = false;
             tof_stop_ = false;
             tof_mm_ = -1;
@@ -400,6 +440,43 @@ class AfController {
         vcm_thread_ = std::thread([this]() { vcm_worker(); });
         if (!tof_path.empty()) {
             tof_thread_ = std::thread([this]() { tof_worker(); });
+        }
+    }
+
+    void on_configure_streams() {
+        std::lock_guard<std::mutex> guard(lock_);
+        phase_ = Phase::kIdle;
+        active_scan_ = false;
+        initial_scan_done_ = false;
+        stream_active_ = false;
+        hw_initialized_ = false;
+        ++stream_gen_;
+        vcm_moving_ = false;
+        skip_frames_ = 0;
+        monitor_counter_ = 0;
+        locked_sharpness_ = 0.0;
+        locked_luma_ = 0.0;
+        locked_tof_mm_ = -1;
+        tof_change_streak_ = 0;
+        lens_state_ = ANDROID_LENS_STATE_STATIONARY;
+        af_state_ = ANDROID_CONTROL_AF_STATE_INACTIVE;
+    }
+
+    void on_flush() {
+        // flush() stops the sensor stream in libcamera, powering off bu24235
+        // via s_power(0); mark VCM uninitialized so the next frame restores it.
+        std::lock_guard<std::mutex> guard(lock_);
+        stream_active_ = false;
+        hw_initialized_ = false;
+        ++stream_gen_;
+        vcm_moving_ = false;
+        if (phase_ != Phase::kIdle) {
+            phase_ = Phase::kIdle;
+            lens_state_ = ANDROID_LENS_STATE_STATIONARY;
+            af_state_ = (af_mode_ == ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE ||
+                         af_mode_ == ANDROID_CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                                ? ANDROID_CONTROL_AF_STATE_PASSIVE_FOCUSED
+                                : ANDROID_CONTROL_AF_STATE_INACTIVE;
         }
     }
 
@@ -426,7 +503,7 @@ class AfController {
 
     void on_request(const camera_metadata_t* settings) {
         std::lock_guard<std::mutex> guard(lock_);
-        if (vcm_fd_ < 0) {
+        if (vcm_fd_ < 0 || vcm_permanent_error_) {
             return;
         }
 
@@ -513,7 +590,7 @@ class AfController {
         if (af_mode_ == ANDROID_CONTROL_AF_MODE_OFF) {
             if (has_manual_dist) {
                 int target = diopters_to_vcm(manual_dist);
-                if (target != current_pos_) {
+                if (!hw_initialized_ || target != current_pos_) {
                     ALOGI("MF: %.2fD -> pos=%d", manual_dist, target);
                     set_vcm_locked(target);
                 }
@@ -532,7 +609,8 @@ class AfController {
                          af_mode_ == ANDROID_CONTROL_AF_MODE_CONTINUOUS_VIDEO)
                                 ? ANDROID_CONTROL_AF_STATE_PASSIVE_FOCUSED
                                 : ANDROID_CONTROL_AF_STATE_INACTIVE;
-        } else if (!initial_scan_done_ && phase_ == Phase::kIdle &&
+        } else if (!initial_scan_done_ && stream_active_ &&
+                   phase_ == Phase::kIdle &&
                    (af_mode_ == ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE ||
                     af_mode_ == ANDROID_CONTROL_AF_MODE_CONTINUOUS_VIDEO)) {
             start_scan_locked(/*active=*/false);
@@ -544,7 +622,23 @@ class AfController {
         bool need_metrics = false;
         {
             std::lock_guard<std::mutex> guard(lock_);
-            if (vcm_fd_ < 0 || af_mode_ == ANDROID_CONTROL_AF_MODE_OFF) {
+            if (vcm_fd_ < 0 || vcm_permanent_error_) {
+                return;
+            }
+            if (!stream_active_) {
+                stream_active_ = true;
+                if (!hw_initialized_) {
+                    vcm_moving_ = true;
+                }
+                vcm_cv_.notify_one();
+                if (!initial_scan_done_ && phase_ == Phase::kIdle &&
+                    (af_mode_ == ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE ||
+                     af_mode_ == ANDROID_CONTROL_AF_MODE_CONTINUOUS_VIDEO)) {
+                    start_scan_locked(/*active=*/false);
+                    return;
+                }
+            }
+            if (af_mode_ == ANDROID_CONTROL_AF_MODE_OFF) {
                 return;
             }
             if (phase_ != Phase::kIdle) {
@@ -794,15 +888,22 @@ class AfController {
     enum class Phase { kIdle, kCoarse, kFine };
 
     void vcm_worker() {
-        bool first_write = true;
         while (true) {
             int fd = -1;
             int goal = 0;
             int cur = 0;
+            bool need_init = false;
+            uint64_t gen = 0;
             {
                 std::unique_lock<std::mutex> lk(lock_);
                 vcm_cv_.wait(lk, [&]() {
-                    return vcm_stop_ || first_write || (hw_pos_ != target_pos_);
+                    if (vcm_stop_) {
+                        return true;
+                    }
+                    if (vcm_permanent_error_ || !stream_active_ || vcm_fd_ < 0) {
+                        return false;
+                    }
+                    return !hw_initialized_ || (hw_pos_ != target_pos_);
                 });
                 if (vcm_stop_) {
                     return;
@@ -810,25 +911,58 @@ class AfController {
                 fd = vcm_fd_;
                 goal = target_pos_;
                 cur = hw_pos_;
-            }
-
-            if (fd < 0) {
-                first_write = false;
-                continue;
+                need_init = !hw_initialized_;
+                gen = stream_gen_;
             }
 
             constexpr int kMaxStep = 28;
-            if (first_write) {
-                first_write = false;
+            constexpr int kMaxConsecutiveErrors = 10;
+
+            if (need_init) {
                 struct v4l2_control ctrl = {
                     .id = V4L2_CID_FOCUS_ABSOLUTE,
                     .value = goal,
                 };
                 if (ioctl(fd, VIDIOC_S_CTRL, &ctrl) != 0) {
-                    ALOGW("VIDIOC_S_CTRL(init=%d) failed: %s", goal,
-                          strerror(errno));
+                    const int err = errno;
+                    std::unique_lock<std::mutex> lk(lock_);
+                    if (gen != stream_gen_) {
+                        continue;
+                    }
+                    if (err == ENODEV) {
+                        ALOGW("BU24235 absent on this module (%s); disabling VCM AF",
+                              strerror(err));
+                        vcm_permanent_error_ = true;
+                        vcm_moving_ = false;
+                        phase_ = Phase::kIdle;
+                        lens_state_ = ANDROID_LENS_STATE_STATIONARY;
+                        af_state_ = ANDROID_CONTROL_AF_STATE_INACTIVE;
+                        continue;
+                    }
+                    ++ioctl_error_streak_;
+                    if (ioctl_error_streak_ == 1 ||
+                        ioctl_error_streak_ == kMaxConsecutiveErrors) {
+                        ALOGW("VIDIOC_S_CTRL(init=%d) failed (%d/%d): %s",
+                              goal, ioctl_error_streak_, kMaxConsecutiveErrors,
+                              strerror(err));
+                    }
+                    if (ioctl_error_streak_ >= kMaxConsecutiveErrors) {
+                        hw_pos_ = target_pos_;
+                        hw_initialized_ = true;
+                        vcm_moving_ = false;
+                        ioctl_error_streak_ = 0;
+                        continue;
+                    }
+                    vcm_cv_.wait_for(lk, std::chrono::milliseconds(50),
+                                     [&]() { return vcm_stop_; });
+                    continue;
                 }
                 std::lock_guard<std::mutex> lk(lock_);
+                if (gen != stream_gen_) {
+                    continue;
+                }
+                ioctl_error_streak_ = 0;
+                hw_initialized_ = true;
                 hw_pos_ = goal;
                 if (hw_pos_ == target_pos_) {
                     vcm_moving_ = false;
@@ -836,6 +970,8 @@ class AfController {
                 continue;
             }
 
+            bool failed = false;
+            int last_err = 0;
             while (cur != goal) {
                 int diff = goal - cur;
                 int next = (std::abs(diff) <= kMaxStep)
@@ -846,17 +982,21 @@ class AfController {
                     .value = next,
                 };
                 if (ioctl(fd, VIDIOC_S_CTRL, &ctrl) != 0) {
-                    ALOGW("VIDIOC_S_CTRL(focus=%d) failed: %s", next,
-                          strerror(errno));
+                    failed = true;
+                    last_err = errno;
                     break;
                 }
                 cur = next;
                 {
                     std::lock_guard<std::mutex> lk(lock_);
-                    hw_pos_ = cur;
                     if (vcm_stop_) {
                         return;
                     }
+                    if (gen != stream_gen_) {
+                        break;
+                    }
+                    ioctl_error_streak_ = 0;
+                    hw_pos_ = cur;
                     goal = target_pos_;
                 }
                 if (cur != goal) {
@@ -864,8 +1004,37 @@ class AfController {
                 }
             }
 
-            std::lock_guard<std::mutex> lk(lock_);
-            if (hw_pos_ == target_pos_) {
+            std::unique_lock<std::mutex> lk(lock_);
+            if (gen != stream_gen_) {
+                continue;
+            }
+            if (failed) {
+                if (last_err == ENODEV) {
+                    ALOGW("BU24235 absent (%s); disabling VCM AF",
+                          strerror(last_err));
+                    vcm_permanent_error_ = true;
+                    vcm_moving_ = false;
+                    phase_ = Phase::kIdle;
+                    lens_state_ = ANDROID_LENS_STATE_STATIONARY;
+                    af_state_ = ANDROID_CONTROL_AF_STATE_INACTIVE;
+                    continue;
+                }
+                ++ioctl_error_streak_;
+                if (ioctl_error_streak_ == 1 ||
+                    ioctl_error_streak_ == kMaxConsecutiveErrors) {
+                    ALOGW("VIDIOC_S_CTRL(focus=%d) failed (%d/%d): %s",
+                          goal, ioctl_error_streak_, kMaxConsecutiveErrors,
+                          strerror(last_err));
+                }
+                if (ioctl_error_streak_ >= kMaxConsecutiveErrors) {
+                    hw_pos_ = target_pos_;
+                    vcm_moving_ = false;
+                    ioctl_error_streak_ = 0;
+                    continue;
+                }
+                vcm_cv_.wait_for(lk, std::chrono::milliseconds(50),
+                                 [&]() { return vcm_stop_; });
+            } else if (hw_pos_ == target_pos_) {
                 vcm_moving_ = false;
             }
         }
@@ -877,9 +1046,11 @@ class AfController {
         target = std::clamp(target, kVcmMinPos, kVcmMaxPos);
         current_pos_ = target;
         target_pos_ = target;
-        if (vcm_fd_ >= 0) {
-            vcm_moving_ = (hw_pos_ != target_pos_);
-            vcm_cv_.notify_one();
+        if (vcm_fd_ >= 0 && !vcm_permanent_error_) {
+            vcm_moving_ = !hw_initialized_ || (hw_pos_ != target_pos_);
+            if (stream_active_) {
+                vcm_cv_.notify_one();
+            }
         }
     }
 
@@ -1013,6 +1184,11 @@ class AfController {
     std::thread vcm_thread_;
     bool vcm_stop_ = false;
     bool vcm_moving_ = false;
+    bool hw_initialized_ = false;
+    bool stream_active_ = false;
+    uint64_t stream_gen_ = 0;
+    bool vcm_permanent_error_ = false;
+    int ioctl_error_streak_ = 0;
     int target_pos_ = kVcmDefaultPos;
     int hw_pos_ = kVcmDefaultPos;
     int vcm_fd_ = -1;
@@ -1075,15 +1251,40 @@ struct WrappedCameraDevice {
     const camera3_callback_ops_t* fw_cb = nullptr;
     camera3_device_t* inner = nullptr;
     int ext_id = -1;
+    bool has_flash = false;
     bool has_vcm = false;
     AfController af;
 
     std::mutex inflight_lock;
     std::condition_variable inflight_cv;
+    int active_callbacks = 0;
+    bool flushing_or_closing = false;
     uint64_t last_shutter_ts = 0;
     std::unordered_map<uint32_t, InflightRequest> inflight;
     std::unordered_set<uint32_t> aborted_frames;
     std::unordered_map<int, camera_metadata_t*> default_templates;
+
+    std::mutex flash_guard_lock;
+    bool precapture_led_active = false;
+    bool force_precapture_cancel = false;
+    uint32_t precapture_start_frame = 0;
+    uint8_t last_ae_mode = ANDROID_CONTROL_AE_MODE_ON;
+};
+
+struct CallbackGuard {
+    WrappedCameraDevice* w;
+    explicit CallbackGuard(WrappedCameraDevice* dev) : w(dev) {
+        std::lock_guard<std::mutex> guard(w->inflight_lock);
+        ++w->active_callbacks;
+    }
+    ~CallbackGuard() {
+        std::lock_guard<std::mutex> guard(w->inflight_lock);
+        --w->active_callbacks;
+        if (w->active_callbacks == 0 &&
+            (w->inflight.empty() || w->flushing_or_closing)) {
+            w->inflight_cv.notify_all();
+        }
+    }
 };
 
 WrappedCameraDevice* from_dev(const camera3_device_t* dev) {
@@ -1121,11 +1322,13 @@ void proxy_process_capture_result(const camera3_callback_ops_t* cb,
         return;
     }
     WrappedCameraDevice* w = from_cb(cb);
+    CallbackGuard cb_guard(w);
     const camera3_callback_ops_t* fw_cb = nullptr;
     bool need_synth_shutter = false;
     uint64_t synth_ts = 0;
     uint64_t shutter_ts = 0;
     bool already_errored = false;
+    bool skip_af = false;
 
     {
         std::lock_guard<std::mutex> guard(w->inflight_lock);
@@ -1133,6 +1336,7 @@ void proxy_process_capture_result(const camera3_callback_ops_t* cb,
             return;
         }
         fw_cb = w->fw_cb;
+        skip_af = w->flushing_or_closing;
         auto it = w->inflight.find(result->frame_number);
         if (it != w->inflight.end()) {
             already_errored = it->second.error_request_sent;
@@ -1212,7 +1416,7 @@ void proxy_process_capture_result(const camera3_callback_ops_t* cb,
         return;
     }
 
-    if (w->has_vcm) {
+    if (w->has_vcm && !skip_af) {
         // Feed first completed preview/YUV output buffer to CDAF.
         for (uint32_t i = 0; i < result->num_output_buffers; ++i) {
             const auto& ob = result->output_buffers[i];
@@ -1278,6 +1482,7 @@ void proxy_notify(const camera3_callback_ops_t* cb,
         return;
     }
     WrappedCameraDevice* w = from_cb(cb);
+    CallbackGuard cb_guard(w);
     const camera3_callback_ops_t* fw_cb = nullptr;
 
     camera3_notify_msg_t patched_msg = *msg;
@@ -1372,6 +1577,17 @@ int dev_configure_streams(const camera3_device_t* dev,
         w->inflight.clear();
         w->aborted_frames.clear();
     }
+    if (w->has_flash) {
+        {
+            std::lock_guard<std::mutex> fg(w->flash_guard_lock);
+            w->precapture_led_active = false;
+            w->force_precapture_cancel = false;
+        }
+        force_flash_led_off_sysfs();
+    }
+    if (w->has_vcm) {
+        w->af.on_configure_streams();
+    }
     return w->inner->ops->configure_streams(w->inner, stream_list);
 }
 
@@ -1401,8 +1617,10 @@ const camera_metadata_t* dev_construct_default_request_settings(
     if (type == CAMERA3_TEMPLATE_MANUAL) {
         af_mode = ANDROID_CONTROL_AF_MODE_OFF;
     }
+    uint8_t af_trigger = ANDROID_CONTROL_AF_TRIGGER_IDLE;
     float dist = kHyperfocalDiopters;
     set_or_add_entry(copy, ANDROID_CONTROL_AF_MODE, &af_mode, 1);
+    set_or_add_entry(copy, ANDROID_CONTROL_AF_TRIGGER, &af_trigger, 1);
     set_or_add_entry(copy, ANDROID_LENS_FOCUS_DISTANCE, &dist, 1);
     sort_camera_metadata(copy);
     w->default_templates[type] = copy;
@@ -1414,6 +1632,80 @@ int dev_process_capture_request(const camera3_device_t* dev,
     WrappedCameraDevice* w = from_dev(dev);
     if (!request) {
         return -EINVAL;
+    }
+
+    camera_metadata_t* temp_settings = nullptr;
+    const camera_metadata_t* orig_settings = request->settings;
+    bool need_sysfs_flash_off = false;
+    if (w->has_flash) {
+        std::lock_guard<std::mutex> fg(w->flash_guard_lock);
+        uint8_t ae_mode = w->last_ae_mode;
+        uint8_t precap_trigger = ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER_IDLE;
+        uint8_t capture_intent = ANDROID_CONTROL_CAPTURE_INTENT_PREVIEW;
+        if (orig_settings) {
+            camera_metadata_ro_entry_t e{};
+            if (find_camera_metadata_ro_entry(orig_settings,
+                                              ANDROID_CONTROL_AE_MODE, &e) == 0 &&
+                e.count > 0) {
+                ae_mode = e.data.u8[0];
+                w->last_ae_mode = ae_mode;
+            }
+            if (find_camera_metadata_ro_entry(
+                        orig_settings, ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER,
+                        &e) == 0 &&
+                e.count > 0) {
+                precap_trigger = e.data.u8[0];
+            }
+            if (find_camera_metadata_ro_entry(
+                        orig_settings, ANDROID_CONTROL_CAPTURE_INTENT, &e) == 0 &&
+                e.count > 0) {
+                capture_intent = e.data.u8[0];
+            }
+        }
+
+        const bool flash_ae_mode =
+                (ae_mode == ANDROID_CONTROL_AE_MODE_ON_AUTO_FLASH ||
+                 ae_mode == ANDROID_CONTROL_AE_MODE_ON_ALWAYS_FLASH);
+        if (precap_trigger == ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER_START &&
+            flash_ae_mode) {
+            w->precapture_led_active = true;
+            w->precapture_start_frame = request->frame_number;
+            w->force_precapture_cancel = false;
+        } else if (precap_trigger ==
+                           ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER_CANCEL ||
+                   capture_intent ==
+                           ANDROID_CONTROL_CAPTURE_INTENT_STILL_CAPTURE) {
+            w->precapture_led_active = false;
+            w->force_precapture_cancel = false;
+        } else if (w->precapture_led_active &&
+                   (!flash_ae_mode ||
+                    (request->frame_number - w->precapture_start_frame) >
+                            kMaxPrecaptureFlashFrames)) {
+            w->precapture_led_active = false;
+            w->force_precapture_cancel = true;
+            if (!orig_settings) {
+                need_sysfs_flash_off = true;
+            }
+        }
+
+        if (w->force_precapture_cancel && orig_settings &&
+            precap_trigger != ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER_START &&
+            capture_intent != ANDROID_CONTROL_CAPTURE_INTENT_STILL_CAPTURE) {
+            temp_settings = copy_and_grow_metadata(orig_settings, 2, 16);
+            if (temp_settings) {
+                const uint8_t cancel =
+                        ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER_CANCEL;
+                set_or_add_entry(temp_settings,
+                                 ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER, &cancel,
+                                 1);
+                sort_camera_metadata(temp_settings);
+                request->settings = temp_settings;
+                w->force_precapture_cancel = false;
+            }
+        }
+    }
+    if (need_sysfs_flash_off) {
+        force_flash_led_off_sysfs();
     }
 
     if (w->has_vcm) {
@@ -1436,6 +1728,10 @@ int dev_process_capture_request(const camera3_device_t* dev,
     }
 
     int rc = w->inner->ops->process_capture_request(w->inner, request);
+    if (temp_settings) {
+        request->settings = orig_settings;
+        free_camera_metadata(temp_settings);
+    }
     if (rc != 0) {
         std::lock_guard<std::mutex> guard(w->inflight_lock);
         w->inflight.erase(request->frame_number);
@@ -1509,16 +1805,40 @@ void drain_leftover_inflight(WrappedCameraDevice* w, const char* caller) {
 int dev_flush(const camera3_device_t* dev) {
     WrappedCameraDevice* w = from_dev(dev);
     auto t0 = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> guard(w->inflight_lock);
+        w->flushing_or_closing = true;
+    }
+    if (w->has_vcm) {
+        w->af.on_flush();
+    }
     int rc = w->inner->ops->flush ? w->inner->ops->flush(w->inner) : 0;
-    // Wait briefly for libcamera's async PostProcessorWorker to finish any
-    // in-progress frame conversion before force-draining, avoiding use-after-
-    // unmap SIGSEGV while still staying far below Camera3's 5s drain timeout.
+    // Wait for libcamera's async workers AND any active proxy callbacks to
+    // finish delivering buffers to CameraDeviceSession before force-draining
+    // or returning, preventing configureStreams() INTERNAL_ERROR and
+    // use-after-unmap SIGSEGV while staying well under Camera3's 5s timeout.
     {
         std::unique_lock<std::mutex> lk(w->inflight_lock);
-        w->inflight_cv.wait_for(lk, std::chrono::milliseconds(350),
-                                [&]() { return w->inflight.empty(); });
+        w->inflight_cv.wait_for(lk, std::chrono::milliseconds(1500), [&]() {
+            return w->inflight.empty() && w->active_callbacks == 0;
+        });
     }
     drain_leftover_inflight(w, "flush");
+    {
+        std::unique_lock<std::mutex> lk(w->inflight_lock);
+        w->inflight_cv.wait_for(lk, std::chrono::milliseconds(500), [&]() {
+            return w->active_callbacks == 0;
+        });
+        w->flushing_or_closing = false;
+    }
+    if (w->has_flash) {
+        // CameraDevice::flush() in camera.libcamera.so stops the pipeline without
+        // calling resetFlash(), leaving untimed brightness=255 stuck ON.
+        force_flash_led_off_sysfs();
+        std::lock_guard<std::mutex> fg(w->flash_guard_lock);
+        w->precapture_led_active = false;
+        w->force_precapture_cancel = true;
+    }
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                       std::chrono::steady_clock::now() - t0)
                       .count();
@@ -1537,13 +1857,49 @@ void dev_signal_stream_flush(const camera3_device_t* dev, uint32_t num_streams,
 
 int dev_close(hw_device_t* device) {
     WrappedCameraDevice* w = reinterpret_cast<WrappedCameraDevice*>(device);
-    drain_leftover_inflight(w, "close");
-    if (w->has_vcm) {
-        w->af.close();
+    {
+        std::lock_guard<std::mutex> guard(w->inflight_lock);
+        w->flushing_or_closing = true;
     }
     int rc = 0;
+    // Stop libcamera first so its async worker threads finish and stop
+    // invoking proxy callbacks before we tear down AfController and free w.
     if (w->inner && w->inner->common.close) {
         rc = w->inner->common.close(&w->inner->common);
+    }
+    {
+        std::unique_lock<std::mutex> lk(w->inflight_lock);
+        w->inflight_cv.wait_for(lk, std::chrono::milliseconds(2000),
+                                [&]() { return w->active_callbacks == 0; });
+    }
+    drain_leftover_inflight(w, "close");
+    if (w->has_flash) {
+        const camera_module_callbacks_t* cb = nullptr;
+        TorchNotificationList notes;
+        bool now_empty = false;
+        {
+            std::lock_guard<std::mutex> guard(g_lock);
+            cb = g_fw_callbacks;
+            g_open_flash_cameras.erase(w->ext_id);
+            now_empty = g_open_flash_cameras.empty();
+            if (now_empty) {
+                g_torch_owner_ext_id = -1;
+                g_torch_active_strength = 0;
+                for (size_t i = 0; i < g_cameras.size(); ++i) {
+                    if (g_cameras[i].has_flash) {
+                        notes.emplace_back(static_cast<int>(i),
+                                           TORCH_MODE_STATUS_AVAILABLE_OFF);
+                    }
+                }
+            }
+        }
+        if (now_empty) {
+            force_flash_led_off_sysfs();
+            dispatch_torch_notifications(cb, notes);
+        }
+    }
+    if (w->has_vcm) {
+        w->af.close();
     }
     for (auto& kv : w->default_templates) {
         free_camera_metadata(kv.second);
@@ -1615,6 +1971,9 @@ void build_map_locked() {
             continue;
         }
 
+        CameraEntry e{};
+        e.raw_id = raw_id;
+        e.info = raw_info;
         int32_t array_w = 0;
         int32_t array_h = 0;
         if (raw_info.static_camera_characteristics) {
@@ -1626,11 +1985,27 @@ void build_map_locked() {
                 array_w = entry.data.i32[0];
                 array_h = entry.data.i32[1];
             }
+            if (find_camera_metadata_ro_entry(
+                        raw_info.static_camera_characteristics,
+                        ANDROID_FLASH_INFO_AVAILABLE, &entry) == 0 &&
+                entry.count >= 1) {
+                e.has_flash =
+                        (entry.data.u8[0] == ANDROID_FLASH_INFO_AVAILABLE_TRUE);
+            }
+            if (find_camera_metadata_ro_entry(
+                        raw_info.static_camera_characteristics,
+                        ANDROID_FLASH_INFO_STRENGTH_DEFAULT_LEVEL, &entry) == 0 &&
+                entry.count >= 1 && entry.data.i32[0] >= 1) {
+                e.default_torch_level = entry.data.i32[0];
+            }
+            if (find_camera_metadata_ro_entry(
+                        raw_info.static_camera_characteristics,
+                        ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL, &entry) == 0 &&
+                entry.count >= 1 && entry.data.i32[0] >= 1) {
+                e.max_torch_level = entry.data.i32[0];
+            }
         }
 
-        CameraEntry e{};
-        e.raw_id = raw_id;
-        e.info = raw_info;
         e.active_w = array_w;
         e.active_h = array_h;
 
@@ -1700,12 +2075,16 @@ void build_map_locked() {
                     append_unique_i32_keys(
                             e.patched_meta,
                             ANDROID_REQUEST_AVAILABLE_REQUEST_KEYS,
-                            {ANDROID_LENS_FOCUS_DISTANCE,
+                            {ANDROID_CONTROL_AF_MODE,
+                             ANDROID_CONTROL_AF_TRIGGER,
+                             ANDROID_LENS_FOCUS_DISTANCE,
                              ANDROID_CONTROL_AF_REGIONS});
                     append_unique_i32_keys(
                             e.patched_meta,
                             ANDROID_REQUEST_AVAILABLE_RESULT_KEYS,
-                            {ANDROID_LENS_FOCUS_DISTANCE, ANDROID_LENS_STATE,
+                            {ANDROID_CONTROL_AF_MODE,
+                             ANDROID_CONTROL_AF_STATE,
+                             ANDROID_LENS_FOCUS_DISTANCE, ANDROID_LENS_STATE,
                              ANDROID_CONTROL_AF_REGIONS});
                     append_unique_i32_keys(
                             e.patched_meta,
@@ -1782,23 +2161,12 @@ void proxy_camera_device_status_change(const camera_module_callbacks_t*,
 }
 
 void proxy_torch_mode_status_change(const camera_module_callbacks_t*,
-                                    const char* raw_camera_id, int new_status) {
-    const camera_module_callbacks_t* cb = nullptr;
-    char ext_buf[16];
-    const char* ext_str = raw_camera_id;
-    {
-        std::lock_guard<std::mutex> guard(g_lock);
-        cb = g_fw_callbacks;
-        int raw_id = -1;
-        if (g_mapped && parse_id(raw_camera_id, &raw_id)) {
-            int ext_id = raw_to_ext_locked(raw_id);
-            snprintf(ext_buf, sizeof(ext_buf), "%d", ext_id);
-            ext_str = ext_buf;
-        }
-    }
-    if (cb && cb->torch_mode_status_change) {
-        cb->torch_mode_status_change(cb, ext_str, new_status);
-    }
+                                    const char* /*raw_camera_id*/,
+                                    int /*new_status*/) {
+    // Intentionally suppressed: camera.libcamera.so only tracks single-camera
+    // torch status and emits broken callbacks across cameras 0 & 2 sharing the
+    // single rear PMI8998 flash LED. camera_wrapper dispatches authoritative
+    // multi-camera torch status callbacks directly.
 }
 
 const camera_module_callbacks_t g_proxy_callbacks = {
@@ -1815,6 +2183,7 @@ int wrapper_open(const hw_module_t* module, const char* id,
     char raw_buf[16];
     int ext_id = -1;
     bool has_vcm = false;
+    bool has_flash = false;
     int32_t active_w = 0, active_h = 0;
     std::string vcm_path;
     {
@@ -1834,6 +2203,7 @@ int wrapper_open(const hw_module_t* module, const char* id,
         snprintf(raw_buf, sizeof(raw_buf), "%d", raw_id);
         libcam = g_libcam;
         has_vcm = g_cameras[ext_id].has_vcm;
+        has_flash = g_cameras[ext_id].has_flash;
         active_w = g_cameras[ext_id].active_w;
         active_h = g_cameras[ext_id].active_h;
         vcm_path = g_vcm_dev_path;
@@ -1845,10 +2215,47 @@ int wrapper_open(const hw_module_t* module, const char* id,
         return rc != 0 ? rc : -ENODEV;
     }
 
+    if (has_flash) {
+        const camera_module_callbacks_t* cb = nullptr;
+        TorchNotificationList notes;
+        bool was_empty = false;
+        int prev_owner_raw = -1;
+        {
+            std::lock_guard<std::mutex> guard(g_lock);
+            cb = g_fw_callbacks;
+            was_empty = g_open_flash_cameras.empty();
+            g_open_flash_cameras.insert(ext_id);
+            if (was_empty) {
+                if (g_torch_owner_ext_id >= 0) {
+                    prev_owner_raw = ext_to_raw_locked(g_torch_owner_ext_id);
+                }
+                g_torch_owner_ext_id = -1;
+                g_torch_active_strength = 0;
+                for (size_t i = 0; i < g_cameras.size(); ++i) {
+                    if (g_cameras[i].has_flash) {
+                        notes.emplace_back(static_cast<int>(i),
+                                           TORCH_MODE_STATUS_NOT_AVAILABLE);
+                    }
+                }
+            }
+        }
+        if (was_empty) {
+            if (prev_owner_raw >= 0 && libcam->set_torch_mode) {
+                char prev_raw_buf[16];
+                snprintf(prev_raw_buf, sizeof(prev_raw_buf), "%d",
+                         prev_owner_raw);
+                libcam->set_torch_mode(prev_raw_buf, false);
+            }
+            force_flash_led_off_sysfs();
+            dispatch_torch_notifications(cb, notes);
+        }
+    }
+
     auto* inner = reinterpret_cast<camera3_device_t*>(inner_hw);
     auto* w = new WrappedCameraDevice();
     w->inner = inner;
     w->ext_id = ext_id;
+    w->has_flash = has_flash;
     w->pub_dev.common = inner->common;
     w->pub_dev.common.module = const_cast<hw_module_t*>(module);
     w->pub_dev.common.close = dev_close;
@@ -1951,7 +2358,11 @@ void wrapper_get_vendor_tag_ops(vendor_tag_ops_t* ops) {
 
 int wrapper_set_torch_mode(const char* camera_id, bool enabled) {
     camera_module_t* libcam = nullptr;
+    SetTorchStrengthFn strength_fn = nullptr;
     char raw_buf[16];
+    int ext_id = -1;
+    int32_t default_level = 1;
+    bool already_off_for_caller = false;
     {
         std::lock_guard<std::mutex> guard(g_lock);
         int rc = ensure_loaded_locked();
@@ -1959,7 +2370,6 @@ int wrapper_set_torch_mode(const char* camera_id, bool enabled) {
             return rc;
         }
         build_map_locked();
-        int ext_id = -1;
         if (!parse_id(camera_id, &ext_id)) {
             return -EINVAL;
         }
@@ -1967,13 +2377,74 @@ int wrapper_set_torch_mode(const char* camera_id, bool enabled) {
         if (raw_id < 0) {
             return -EINVAL;
         }
+        if (!g_cameras[ext_id].has_flash) {
+            return -ENOSYS;
+        }
+        if (!g_open_flash_cameras.empty()) {
+            return -EBUSY;
+        }
+        if (!enabled && g_torch_owner_ext_id != ext_id) {
+            already_off_for_caller = true;
+        }
         snprintf(raw_buf, sizeof(raw_buf), "%d", raw_id);
         libcam = g_libcam;
+        strength_fn = g_set_torch_strength;
+        default_level = g_cameras[ext_id].default_torch_level;
     }
     if (!libcam->set_torch_mode) {
         return -ENOSYS;
     }
-    return libcam->set_torch_mode(raw_buf, enabled);
+    if (already_off_for_caller) {
+        // Do not extinguish another camera ID's active torch when turning off an
+        // already-OFF camera ID (required by CTS FlashlightTest#testSetTorchModeOnOff).
+        return 0;
+    }
+
+    int rc = 0;
+    if (enabled && strength_fn) {
+        // Always turn on at ANDROID_FLASH_INFO_STRENGTH_DEFAULT_LEVEL rather than
+        // reusing stale custom/capture strength inside camera.libcamera.so.
+        rc = strength_fn(raw_buf, default_level);
+    } else {
+        rc = libcam->set_torch_mode(raw_buf, enabled);
+    }
+    if (rc != 0) {
+        return rc;
+    }
+
+    const camera_module_callbacks_t* cb = nullptr;
+    TorchNotificationList notes;
+    bool busy_race = false;
+    {
+        std::lock_guard<std::mutex> guard(g_lock);
+        if (!g_open_flash_cameras.empty()) {
+            busy_race = true;
+        } else {
+            cb = g_fw_callbacks;
+            if (enabled) {
+                if (g_torch_owner_ext_id >= 0 &&
+                    g_torch_owner_ext_id != ext_id) {
+                    notes.emplace_back(g_torch_owner_ext_id,
+                                       TORCH_MODE_STATUS_AVAILABLE_OFF);
+                }
+                g_torch_owner_ext_id = ext_id;
+                g_torch_active_strength = default_level;
+                notes.emplace_back(ext_id, TORCH_MODE_STATUS_AVAILABLE_ON);
+            } else if (g_torch_owner_ext_id == ext_id) {
+                g_torch_owner_ext_id = -1;
+                g_torch_active_strength = 0;
+                notes.emplace_back(ext_id, TORCH_MODE_STATUS_AVAILABLE_OFF);
+            }
+        }
+    }
+    if (busy_race) {
+        if (enabled && libcam->set_torch_mode) {
+            libcam->set_torch_mode(raw_buf, false);
+        }
+        return -EBUSY;
+    }
+    dispatch_torch_notifications(cb, notes);
+    return 0;
 }
 
 int wrapper_init() {
@@ -1996,8 +2467,10 @@ extern "C" {
 
 __attribute__((visibility("default")))
 int camera_module_set_torch_strength(const char* camera_id, int strength) {
+    camera_module_t* libcam = nullptr;
     SetTorchStrengthFn fn = nullptr;
     char raw_buf[16];
+    int ext_id = -1;
     {
         std::lock_guard<std::mutex> guard(g_lock);
         int rc = ensure_loaded_locked();
@@ -2005,7 +2478,6 @@ int camera_module_set_torch_strength(const char* camera_id, int strength) {
             return rc;
         }
         build_map_locked();
-        int ext_id = -1;
         if (!parse_id(camera_id, &ext_id)) {
             return -EINVAL;
         }
@@ -2013,35 +2485,79 @@ int camera_module_set_torch_strength(const char* camera_id, int strength) {
         if (raw_id < 0) {
             return -EINVAL;
         }
+        if (!g_cameras[ext_id].has_flash) {
+            return -ENOSYS;
+        }
+        if (strength < 1 || strength > g_cameras[ext_id].max_torch_level) {
+            return -EINVAL;
+        }
+        if (!g_open_flash_cameras.empty()) {
+            return -EBUSY;
+        }
         snprintf(raw_buf, sizeof(raw_buf), "%d", raw_id);
+        libcam = g_libcam;
         fn = g_set_torch_strength;
     }
-    return fn ? fn(raw_buf, strength) : -ENOSYS;
+    if (!fn) {
+        return -ENOSYS;
+    }
+    int rc = fn(raw_buf, strength);
+    if (rc != 0) {
+        return rc;
+    }
+    const camera_module_callbacks_t* cb = nullptr;
+    TorchNotificationList notes;
+    bool busy_race = false;
+    {
+        std::lock_guard<std::mutex> guard(g_lock);
+        if (!g_open_flash_cameras.empty()) {
+            busy_race = true;
+        } else {
+            cb = g_fw_callbacks;
+            if (g_torch_owner_ext_id >= 0 && g_torch_owner_ext_id != ext_id) {
+                notes.emplace_back(g_torch_owner_ext_id,
+                                   TORCH_MODE_STATUS_AVAILABLE_OFF);
+            }
+            g_torch_owner_ext_id = ext_id;
+            g_torch_active_strength = strength;
+            notes.emplace_back(ext_id, TORCH_MODE_STATUS_AVAILABLE_ON);
+        }
+    }
+    if (busy_race) {
+        if (libcam && libcam->set_torch_mode) {
+            libcam->set_torch_mode(raw_buf, false);
+        }
+        return -EBUSY;
+    }
+    dispatch_torch_notifications(cb, notes);
+    return 0;
 }
 
 __attribute__((visibility("default")))
 int camera_module_get_torch_strength(const char* camera_id, int* strength) {
-    GetTorchStrengthFn fn = nullptr;
-    char raw_buf[16];
-    {
-        std::lock_guard<std::mutex> guard(g_lock);
-        int rc = ensure_loaded_locked();
-        if (rc != 0) {
-            return rc;
-        }
-        build_map_locked();
-        int ext_id = -1;
-        if (!parse_id(camera_id, &ext_id)) {
-            return -EINVAL;
-        }
-        int raw_id = ext_to_raw_locked(ext_id);
-        if (raw_id < 0) {
-            return -EINVAL;
-        }
-        snprintf(raw_buf, sizeof(raw_buf), "%d", raw_id);
-        fn = g_get_torch_strength;
+    if (!strength) {
+        return -EINVAL;
     }
-    return fn ? fn(raw_buf, strength) : -ENOSYS;
+    std::lock_guard<std::mutex> guard(g_lock);
+    int rc = ensure_loaded_locked();
+    if (rc != 0) {
+        return rc;
+    }
+    build_map_locked();
+    int ext_id = -1;
+    if (!parse_id(camera_id, &ext_id) || ext_id < 0 ||
+        static_cast<size_t>(ext_id) >= g_cameras.size()) {
+        return -EINVAL;
+    }
+    if (!g_cameras[ext_id].has_flash || !g_get_torch_strength) {
+        return -ENOSYS;
+    }
+    // Per Camera2 spec & CTS FlashlightTest#testTurnOnTorchWithStrengthLevel,
+    // when a camera's torch is OFF its reported strength resets to DEFAULT_LEVEL.
+    *strength = (g_torch_owner_ext_id == ext_id && g_torch_active_strength > 0)
+                        ? g_torch_active_strength
+                        : g_cameras[ext_id].default_torch_level;
+    return 0;
 }
 
 __attribute__((visibility("default")))

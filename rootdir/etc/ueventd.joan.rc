@@ -18,7 +18,10 @@ firmware_directories /vendor/firmware/
 /sys/class/backlight/*    brightness       0664   system   system
 /sys/class/leds/*         brightness       0664   system   system
 # The camera HAL (cameraserver, group camera) drives the flash LED.
-/sys/class/leds/white:flash brightness      0664   system   camera
+/sys/class/leds/white:flash brightness       0664   system   camera
+/sys/class/leds/white:flash flash_brightness 0664   system   camera
+/sys/class/leds/white:flash flash_strobe     0664   system   camera
+/sys/class/leds/white:flash flash_timeout    0664   system   camera
 
 # Bluetooth HAL unblocks the controller through rfkill
 /dev/rfkill               0660   bluetooth  bluetooth
@@ -65,4 +68,13 @@ firmware_directories /vendor/firmware/
 # when ueventd creates the nodes, before the early TrustZone services start.
 /dev/qseecom 0660 system drmrpc
 # UFS RPMB well-known LUN (0:0:0:49476) on joan.
-/dev/sg1 0660 system system
+/dev/sg* 0660 system system
+
+# FPC1020 TEE fingerprint sysfs attributes
+/sys/devices/virtual/input/lge_fingerprint irq              0660 system system
+/sys/devices/virtual/input/lge_fingerprint wakeup_enable    0660 system system
+/sys/devices/virtual/input/lge_fingerprint hw_reset         0660 system system
+/sys/devices/virtual/input/lge_fingerprint device_prepare   0660 system system
+/sys/devices/virtual/input/lge_fingerprint regulator_enable 0660 system system
+/sys/devices/virtual/input/lge_fingerprint pinctl_set       0660 system system
+/sys/devices/virtual/input/lge_fingerprint clk_enable       0660 system system

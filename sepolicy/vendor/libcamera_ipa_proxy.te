@@ -7,17 +7,21 @@ domain_auto_trans(hal_camera_default, libcamera_ipa_proxy_exec, libcamera_ipa_pr
 
 # IPC & shared buffers with hal_camera_default
 allow libcamera_ipa_proxy hal_camera_default:fd use;
-allow libcamera_ipa_proxy hal_camera_default:unix_stream_socket { read write getattr getopt setopt shutdown };
-allow libcamera_ipa_proxy hal_camera_default:unix_dgram_socket { read write getattr getopt setopt shutdown };
+allow libcamera_ipa_proxy hal_camera_default:unix_stream_socket { read write getattr getopt setopt shutdown ioctl };
+allow libcamera_ipa_proxy hal_camera_default:unix_dgram_socket { read write getattr getopt setopt shutdown ioctl };
 allow libcamera_ipa_proxy hal_camera_default:fifo_file { read write getattr };
 allow libcamera_ipa_proxy hal_camera_default:process sigchld;
 allow hal_camera_default libcamera_ipa_proxy:process { signal sigkill sigstop };
 allow hal_camera_default libcamera_ipa_proxy:fd use;
 
-# Shared memfd/ION buffers & libcamera IPA plugins/configs
+# Shared memfd/ION/dmabuf buffers & libcamera IPA plugins/configs
 allow libcamera_ipa_proxy tmpfs:file rw_file_perms;
 allow libcamera_ipa_proxy ion_device:chr_file rw_file_perms;
+allow libcamera_ipa_proxy dmabuf_system_heap_device:chr_file r_file_perms;
 allow libcamera_ipa_proxy vendor_file:dir r_dir_perms;
 allow libcamera_ipa_proxy vendor_file:file { r_file_perms map execute };
+allow libcamera_ipa_proxy vendor_file:lnk_file r_file_perms;
 allow libcamera_ipa_proxy vendor_configs_file:dir r_dir_perms;
 allow libcamera_ipa_proxy vendor_configs_file:file r_file_perms;
+allow libcamera_ipa_proxy vendor_configs_file:lnk_file r_file_perms;
+get_prop(libcamera_ipa_proxy, vendor_joan_prop)

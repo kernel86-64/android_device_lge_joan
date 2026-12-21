@@ -43,11 +43,12 @@ fi
 # Set permissions for QSEECOM, UFS RPMB sg node, and FPC1020 sysfs interface
 if [ -e /dev/qseecom ]; then
     chown system:drmrpc /dev/qseecom 2>/dev/null || true
-    chmod 0666 /dev/qseecom 2>/dev/null || true
+    chmod 0660 /dev/qseecom 2>/dev/null || true
 fi
 
 for sg in /dev/sg*; do
     if [ -e "${sg}" ]; then
+        chown system:system "${sg}" 2>/dev/null || true
         chmod 0660 "${sg}" 2>/dev/null || true
     fi
 done

@@ -1,0 +1,32 @@
+diff --git a/packages/SystemUI/src/com/android/systemui/doze/DozeScreenBrightness.java b/packages/SystemUI/src/com/android/systemui/doze/DozeScreenBrightness.java
+--- a/packages/SystemUI/src/com/android/systemui/doze/DozeScreenBrightness.java
++++ b/packages/SystemUI/src/com/android/systemui/doze/DozeScreenBrightness.java
+@@ -263,6 +263,11 @@ public class DozeScreenBrightness extends BroadcastReceiver implements DozeMachi
+             if (wallpaperScrimOpacity >= 0) {
+                 mDozeHost.setAodWallpaperDimmingScrim(wallpaperScrimOpacity / 255f);
+             }
++        } else if (!isLightSensorPresent() && mState.isAlwaysOn()) {
++            // Without a dedicated doze brightness sensor, INITIALIZED may have clamped the
++            // brightness to dim during a screen-timeout sleep. Restore the unclamped default
++            // doze brightness once the display actually enters AOD.
++            resetBrightnessToDefault();
+         }
+     }
+ 
+diff --git a/packages/SystemUI/src/com/android/systemui/doze/DozeScreenState.java b/packages/SystemUI/src/com/android/systemui/doze/DozeScreenState.java
+--- a/packages/SystemUI/src/com/android/systemui/doze/DozeScreenState.java
++++ b/packages/SystemUI/src/com/android/systemui/doze/DozeScreenState.java
+@@ -235,10 +235,11 @@ public class DozeScreenState implements DozeMachine.Part {
+             if (DEBUG) Log.d(TAG, "setDozeScreenState(" + screenState + ")");
+             mDozeService.setDozeScreenState(screenState);
+             mDozeInteractor.setDozeScreenState(screenState);
+-            if (screenState == Display.STATE_DOZE) {
++            if (Display.isDozeState(screenState)) {
+                 // If we're entering doze, update the doze screen brightness. We might have been
+                 // clamping it to the dim brightness during the screen off animation, and we should
+-                // now change it to the brightness we actually want according to the sensor.
++                // now change it to the brightness we actually want according to the sensor
++                // (or restore the default doze brightness when no doze brightness sensor exists).
+                 mDozeScreenBrightness.updateBrightnessAndReady(false /* force */);
+             }
+             mPendingScreenState = Display.STATE_UNKNOWN;

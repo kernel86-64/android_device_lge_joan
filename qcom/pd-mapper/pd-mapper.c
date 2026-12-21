@@ -46,6 +46,10 @@
 #include "json.h"
 #include "servreg_loc.h"
 
+#ifndef ARRAY_SIZE
+#define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
+#endif
+
 struct pd_map {
 	const char *service;
 	const char *domain;
@@ -56,14 +60,19 @@ static struct pd_map *pd_maps;
 
 static void handle_get_domain_list(int sock, const struct qrtr_packet *pkt)
 {
-	struct servreg_loc_get_domain_list_resp resp = {};
+	static struct servreg_loc_get_domain_list_resp resp;
 	struct servreg_loc_get_domain_list_req req = {};
 	struct servreg_loc_domain_list_entry *entry;
-	DEFINE_QRTR_PACKET(resp_buf, 256);
+	DEFINE_QRTR_PACKET(resp_buf, 4096);
 	const struct pd_map *pd_map = pd_maps;
+	uint32_t match_idx = 0;
+	uint32_t offset = 0;
+	size_t est_bytes = 64;
 	unsigned int txn;
 	ssize_t len;
 	int ret;
+
+	memset(&resp, 0, sizeof(resp));
 
 	ret = qmi_decode_message(&req, &txn, pkt, QMI_REQUEST,
 				 SERVREG_LOC_GET_DOMAIN_LIST,
@@ -74,7 +83,9 @@ static void handle_get_domain_list(int sock, const struct qrtr_packet *pkt)
 		goto respond;
 	}
 
-	req.name[sizeof(req.name)-1] = '\0';
+	req.name[sizeof(req.name) - 1] = '\0';
+	if (req.offset_valid)
+		offset = req.offset;
 
 	resp.result.result = QMI_RESULT_SUCCESS;
 	resp.db_revision_valid = 1;
@@ -82,11 +93,21 @@ static void handle_get_domain_list(int sock, const struct qrtr_packet *pkt)
 
 	while (pd_map->service) {
 		if (!strcmp(pd_map->service, req.name)) {
-			entry = &resp.domain_list[resp.domain_list_len++];
+			size_t name_len = strnlen(pd_map->domain, sizeof(entry->name) - 1);
+			size_t entry_bytes = 1 + name_len + 4 + 1 + 4;
 
-			strcpy(entry->name, pd_map->domain);
-			entry->name_len = strlen(pd_map->domain);
-			entry->instance_id = pd_map->instance;
+			if (match_idx >= offset &&
+			    resp.domain_list_len < ARRAY_SIZE(resp.domain_list) &&
+			    resp.domain_list_len < 32 &&
+			    est_bytes + entry_bytes <= 4000) {
+				entry = &resp.domain_list[resp.domain_list_len++];
+
+				snprintf(entry->name, sizeof(entry->name), "%s", pd_map->domain);
+				entry->name_len = strlen(entry->name);
+				entry->instance_id = pd_map->instance;
+				est_bytes += entry_bytes;
+			}
+			match_idx++;
 		}
 
 		pd_map++;
@@ -96,7 +117,7 @@ static void handle_get_domain_list(int sock, const struct qrtr_packet *pkt)
 		resp.domain_list_valid = 1;
 
 	resp.total_domains_valid = 1;
-	resp.total_domains = resp.domain_list_len;
+	resp.total_domains = match_idx;
 
 respond:
 	len = qmi_encode_message(&resp_buf,
@@ -115,6 +136,50 @@ respond:
 	if (ret < 0) {
 		fprintf(stderr,
 			"[PD-MAPPER] failed to send get_domain_list response: %s\n",
+			strerror(-ret));
+	}
+}
+
+static void handle_pfr(int sock, const struct qrtr_packet *pkt)
+{
+	struct servreg_loc_pfr_resp resp = {};
+	struct servreg_loc_pfr_req req = {};
+	DEFINE_QRTR_PACKET(resp_buf, 256);
+	unsigned int txn;
+	ssize_t len;
+	int ret;
+
+	ret = qmi_decode_message(&req, &txn, pkt, QMI_REQUEST,
+				 SERVREG_LOC_PFR,
+				 servreg_loc_pfr_req_ei);
+	if (ret < 0) {
+		resp.result.result = QMI_RESULT_FAILURE;
+		resp.result.error = QMI_ERR_MALFORMED_MSG;
+		goto respond;
+	}
+
+	req.service[sizeof(req.service) - 1] = '\0';
+	req.reason[sizeof(req.reason) - 1] = '\0';
+	printf("[PD-MAPPER] pfr: %s (%s)\n", req.service, req.reason);
+	resp.result.result = QMI_RESULT_SUCCESS;
+
+respond:
+	len = qmi_encode_message(&resp_buf,
+				 QMI_RESPONSE, SERVREG_LOC_PFR,
+				 txn, &resp,
+				 servreg_loc_pfr_resp_ei);
+	if (len < 0) {
+		fprintf(stderr,
+			"[PD-MAPPER] failed to encode pfr response: %s\n",
+			strerror(-len));
+		return;
+	}
+
+	ret = qrtr_sendto(sock, pkt->node, pkt->port,
+			  resp_buf.data, resp_buf.data_len);
+	if (ret < 0) {
+		fprintf(stderr,
+			"[PD-MAPPER] failed to send pfr response: %s\n",
 			strerror(-ret));
 	}
 }
@@ -453,15 +518,28 @@ int main(int argc, char **argv)
 		ret = recvfrom(fd, buf, sizeof(buf), 0, (void *)&sq, &sl);
 		if (ret < 0) {
 			ret = -errno;
-			if (ret != -ENETRESET)
-				fprintf(stderr, "[PD-MAPPER] recvfrom failed: %d\n", ret);
+			if (ret == -EINTR || ret == -EAGAIN)
+				continue;
+			if (ret == -ENETRESET) {
+				close(fd);
+				fd = qrtr_open(0);
+				if (fd < 0 ||
+				    qrtr_publish(fd, SERVREG_QMI_SERVICE,
+						 SERVREG_QMI_VERSION,
+						 SERVREG_QMI_INSTANCE) < 0) {
+					fprintf(stderr, "[PD-MAPPER] failed to reopen qrtr socket\n");
+					return -ENETRESET;
+				}
+				continue;
+			}
+			fprintf(stderr, "[PD-MAPPER] recvfrom failed: %d\n", ret);
 			return ret;
 		}
 
 		ret = qrtr_decode(&pkt, buf, ret, &sq);
 		if (ret < 0) {
 			fprintf(stderr, "[PD-MAPPER] unable to decode qrtr packet\n");
-			return ret;
+			continue;
 		}
 
 		switch (pkt.type) {
@@ -475,7 +553,7 @@ int main(int argc, char **argv)
 				handle_get_domain_list(fd, &pkt);
 				break;
 			case SERVREG_LOC_PFR:
-				printf("[PD-MAPPER] pfr\n");
+				handle_pfr(fd, &pkt);
 				break;
 			};
 			break;

@@ -42,23 +42,24 @@ struct __attribute__((__packed__)) LegacyPasswordHandle {
     bool hardware_backed;
 };
 
-void wait_for_qseecomd() {
+bool wait_for_qseecomd() {
     char val[PROPERTY_VALUE_MAX] = {};
     for (int i = 0; i < 150; ++i) {
         property_get("vendor.sys.listeners.registered", val, "");
         if (strcmp(val, "true") == 0) {
-            return;
+            return true;
         }
         usleep(100000);
     }
-    ALOGW("Timed out waiting for vendor.sys.listeners.registered=true");
+    ALOGE("Timed out waiting for vendor.sys.listeners.registered=true");
+    return false;
 }
 
-void to_aidl_hat(
+bool to_aidl_hat(
         const uint8_t* raw, uint32_t raw_len,
         ::aidl::android::hardware::security::keymint::HardwareAuthToken* out) {
     if (!raw || raw_len < sizeof(hw_auth_token_t)) {
-        return;
+        return false;
     }
     const auto* tok = reinterpret_cast<const hw_auth_token_t*>(raw);
     out->challenge = static_cast<int64_t>(tok->challenge);
@@ -70,6 +71,7 @@ void to_aidl_hat(
     out->timestamp.milliSeconds =
             static_cast<int64_t>(be64toh(tok->timestamp));
     out->mac.assign(tok->hmac, tok->hmac + sizeof(tok->hmac));
+    return true;
 }
 
 class JoanGatekeeper : public BnGatekeeper {
@@ -87,7 +89,9 @@ class JoanGatekeeper : public BnGatekeeper {
     }
 
     bool init() {
-        wait_for_qseecomd();
+        if (!wait_for_qseecomd()) {
+            return false;
+        }
         dso_ = dlopen(kGatekeeperHalPath, RTLD_NOW);
         if (!dso_) {
             ALOGE("dlopen(%s) failed: %s", kGatekeeperHalPath, dlerror());
@@ -181,9 +185,15 @@ class JoanGatekeeper : public BnGatekeeper {
                 &req_reenroll);
 
         if (rc == 0) {
+            if (!to_aidl_hat(hat, hat_len, &rsp->hardwareAuthToken)) {
+                free(hat);
+                ALOGE("gatekeeper verify(uid=%d) returned rc=0 without valid HAT",
+                      uid);
+                return ndk::ScopedAStatus::fromServiceSpecificError(
+                        ERROR_GENERAL_FAILURE);
+            }
             rsp->statusCode = req_reenroll ? STATUS_REENROLL : STATUS_OK;
             rsp->timeoutMs = 0;
-            to_aidl_hat(hat, hat_len, &rsp->hardwareAuthToken);
             free(hat);
             return ndk::ScopedAStatus::ok();
         }

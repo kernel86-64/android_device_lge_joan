@@ -1,5 +1,5 @@
 diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
-index 16a248d..e09cd01 100644
+index 6f21a26..e09cd01 100644
 --- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
 +++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
 @@ -24,6 +24,7 @@ import android.os.Looper
@@ -18,15 +18,7 @@ index 16a248d..e09cd01 100644
  import androidx.camera.extensions.ExtensionMode
  import androidx.camera.video.Quality
  import androidx.camera.video.QualitySelector
-@@ -56,6 +58,7 @@ import androidx.camera.viewfinder.core.ZoomGestureDetector
- import androidx.cardview.widget.CardView
- import androidx.constraintlayout.widget.ConstraintLayout
- import androidx.core.content.ContextCompat
-+import androidx.core.util.toRange
- import androidx.core.view.ViewCompat
- import androidx.core.view.WindowCompat
- import androidx.core.view.WindowInsetsCompat
-@@ -149,6 +152,24 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+@@ -150,6 +152,24 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
      // View models
      private val viewModel by viewModels<CameraViewModel>()
  
@@ -51,7 +43,7 @@ index 16a248d..e09cd01 100644
      // Views
      private val aspectRatioButton by lazy { findViewById<Button>(R.id.aspectRatioButton) }
      private val cameraModeSelectorLayout by lazy { findViewById<CameraModeSelectorLayout>(R.id.cameraModeSelectorLayout) }
-@@ -1479,6 +1500,23 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+@@ -1480,6 +1500,23 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
          // Unbind previous use cases
          viewModel.cameraController.unbind()
  
@@ -75,35 +67,16 @@ index 16a248d..e09cd01 100644
          // Hide grid until preview is ready
          gridView.alpha = 0f
  
-@@ -1557,10 +1595,13 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
-                     cameraConfiguration.videoQuality
-                 ] ?: error("Video quality not supported by the camera")
- 
-+                // No frame rate (auto) is what cameras without a fixed
-+                // 24/30/60/120 fps range get, so it is always allowed.
-                 require(
--                    videoQualityInfo.supportedFrameRates.contains(
--                        cameraConfiguration.videoFrameRate
--                    )
-+                    cameraConfiguration.videoFrameRate == null ||
-+                            videoQualityInfo.supportedFrameRates.contains(
-+                                cameraConfiguration.videoFrameRate
-+                            )
-                 ) {
-                     "Video frame rate not supported with the requested video quality"
-                 }
-@@ -1577,6 +1618,14 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
-                 viewModel.cameraController.videoCaptureQualitySelector =
-                     QualitySelector.from(cameraConfiguration.videoQuality)
- 
-+                // Keep CameraX's recorder/encoder rate aligned with Camera2 AE.
-+                // CameraX uses [0, 0] for an unspecified (auto) target rate.
-+                val targetFrameRate =
-+                    (cameraConfiguration.videoFrameRate?.range ?: (0..0)).toRange()
-+                if (viewModel.cameraController.videoCaptureTargetFrameRate != targetFrameRate) {
-+                    viewModel.cameraController.videoCaptureTargetFrameRate = targetFrameRate
-+                }
-+
-                 // Set the dynamic range
-                 viewModel.cameraController.videoCaptureDynamicRange =
-                     cameraConfiguration.videoDynamicRange.dynamicRange
+diff --git a/app/src/main/res/values/config.xml b/app/src/main/res/values/config.xml
+index 72cd4c7..988646d 100644
+--- a/app/src/main/res/values/config.xml
++++ b/app/src/main/res/values/config.xml
+@@ -85,4 +85,8 @@
+     <!-- Whether we should use high resolution output size or not.
+          See: StreamConfigurationMap.getHighResolutionOutputSizes() for more info. -->
+     <bool name="config_enableHighResolution">true</bool>
++    <!-- Prefer a 1280x720 16:9 preview for fixed video rates of 60 FPS or
++         higher, reducing preview processing alongside the recording stream.
++         Other camera modes retain the default preview resolution selection. -->
++    <bool name="config_limitHighFrameRateVideoPreview">false</bool>
+ </resources>

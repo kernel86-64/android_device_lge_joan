@@ -28,7 +28,10 @@
     <bool translatable="false" name="config_wifi5ghzSupport">true</bool>
 
     <!-- Boolean indicating whether 802.11r Fast BSS Transition is enabled on this platform -->
-    <bool translatable="false" name="config_wifi_fast_bss_transition_enabled">true</bool>
+    <bool translatable="false" name="config_wifi_fast_bss_transition_enabled">false</bool>
+
+    <!-- Suspend optimizations use QCA vendor SETSUSPENDMODE commands unsupported by ath10k -->
+    <bool translatable="false" name="config_wifiSuspendOptimizationsEnabled">false</bool>
 
     <!-- Boolean indicating whether the wifi chipset supports background scanning mechanism.
          This mechanism allows the host to remain in suspend state and the dongle to actively
@@ -44,7 +47,7 @@
     <string name="config_wifi_tcp_buffers" translatable="false">524288,2097152,8388608,262144,524288,4194304</string>
 
     <!-- Wifi driver supports Automatic channel selection (ACS) for softap -->
-    <bool translatable="false" name="config_wifi_softap_acs_supported">false</bool>
+    <bool translatable="false" name="config_wifi_softap_acs_supported">true</bool>
 
     <!-- Wifi driver supports IEEE80211AC for softap -->
     <bool translatable="false" name="config_wifi_softap_ieee80211ac_supported">true</bool>
@@ -56,7 +59,11 @@
     <bool name="config_wifi_p2p_mac_randomization_supported">false</bool>
 
     <!-- Indicates that AP mode MAC randomization is supported on this device -->
-    <bool name="config_wifi_ap_mac_randomization_supported">false</bool>
+    <bool name="config_wifi_ap_mac_randomization_supported">true</bool>
+
+    <!-- cfg80211 / ath10k emits NL80211_CMD_REG_CHANGE asynchronously after
+         NL80211_CMD_REQ_SET_REG; wait for it before refreshing SoftAP channels -->
+    <bool translatable="false" name="config_wifiDriverSupportedNl80211RegChangedEvent">true</bool>
 
     <!-- Indicates that wifi link probing is supported on this device -->
     <bool name="config_wifi_link_probing_supported">false</bool>

@@ -16,7 +16,7 @@ on early-init
     restorecon /metadata
     # The in-kernel QRTR name service and pd-mapper come up with the kernel;
     # the remoteprocs that need them are started from init below.
-    write /sys/block/zram0/comp_algorithm zstd
+    write /sys/block/zram0/comp_algorithm lz4
 
 on init
     # Bluetooth timeout properties are set via PRODUCT_SYSTEM_EXT_PROPERTIES in device.mk
@@ -35,6 +35,7 @@ on init
     exec u:r:vendor_modprobe:s0 -- /vendor/bin/modprobe -a -d /vendor/lib/modules \
         hci_uart typec_displayport
     write /dev/cpuset/foreground/cpus 0-7
+    write /dev/cpuset/foreground_window/cpus 0-7
     write /dev/cpuset/background/cpus 0-3
     write /dev/cpuset/system-background/cpus 0-3
     write /dev/cpuset/top-app/cpus 0-7
@@ -50,12 +51,14 @@ on late-fs
     mount_all /vendor/etc/fstab.joan --late
 
 on post-fs-data
+    mkdir /data/vendor/nfc 0770 nfc nfc
     mkdir /data/vendor/wifi 0770 wifi wifi
     mkdir /data/vendor/wifi/wpa 0770 wifi wifi
     mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi
     mkdir /data/vendor/tmp 0770 system system
     mkdir /data/vendor/tmp/tqftpserv 0770 system system
     mkdir /data/vendor/time 0770 system system
+    start joan_timekeep
     # IPA firmware lives under /vendor/firmware, and cfg80211 loads
     # regulatory.db from there too (and registers nl80211 before wificond
     # starts); loading cfg80211 built-in runs before /vendor is mounted and fails
@@ -76,9 +79,8 @@ on early-boot
     chmod 0755 /sys/kernel/debug
     # The dynamic_debug control file exists only after mounting debugfs.
     start joan_dyndbg
-    # The power HAL waits for this signal before starting its hint worker.
-    # CPU and GPU frequency nodes exist by this point in the boot sequence.
-    setprop vendor.powerhal.init 1
+    # vendor.powerhal.init is set in joan-graphics-boot.rc immediately after
+    # joan_graphics_boot.sh finishes rebinding 5000000.gpu to kgsl-3d.
     chown graphics graphics /sys/kernel/debug/sync/sw_sync
     chmod 0777 /sys/kernel/debug/sync/sw_sync
 
@@ -86,10 +88,11 @@ on boot
     # Stop the debug serial console shell before system_server starts so the
     # persistent "Serial console enabled" notification is not shown.
     stop console
-    # RT tasks (threaded IRQs, audio, binder) must not pin their cluster
-    # at the top frequency: the kernel default (1024) kept the big cluster
-    # at 2457.6 MHz while its cores slept, and with it the DDR floor.
-    write /proc/sys/kernel/sched_util_clamp_min_rt_default 0
+    # RT tasks (threaded IRQs, audio, SurfaceFlinger, msm_commit) must not
+    # pin their cluster at 2457.6 MHz (kernel default 1024), nor wake up at
+    # 300 MHz (0). 256 (~883-960 MHz on little cores) keeps RT audio/IRQ
+    # wakeups glitch-free while staying well below the 1344 MHz big DDR floor.
+    write /proc/sys/kernel/sched_util_clamp_min_rt_default 256
     # Backlight for the lights HAL.
     chown system system /sys/class/backlight/c994000.dsi.0/brightness
     chmod 0664 /sys/class/backlight/c994000.dsi.0/brightness
@@ -99,13 +102,11 @@ on boot
     start rmtfs
     start tqftpserv
     # The SLPI must be up before the framework reads the sensor list, and it
-    # asks for its registry while it boots: publish the registry, then load
-    # the PAS driver. Both the SLPI and the ADSP boot at probe; the ADSP
-    # firmware lives in /vendor/firmware, so it does not need firmware_mnt.
-    # joan_rprocs only starts an ADSP that is still offline.
+    # asks for its registry and SERVREG domains while it boots: publish the
+    # registry here, then let joan_rprocs load qcom_q6v5_pas, start pd-mapper,
+    # and boot SLPI/ADSP/modem in deterministic order without racing pd-mapper.
     start vendor.sns-reg
-    exec_background u:r:vendor_modprobe:s0 root root -- /vendor/bin/modprobe -d /vendor/lib/modules qcom_q6v5_pas
-    # Modem, ADSP and their QMI clients, once userspace is up.
+    # Modem, SLPI, ADSP and their QMI clients, once userspace services are up.
     start joan_rprocs
     # Bluetooth: give the address-less WCN3990 a public BD address.
     start joan_btaddr
@@ -124,10 +125,9 @@ on property:sys.boot_completed=1
     write /dev/cpuctl/foreground/cpu.uclamp.latency_sensitive 1
     write /dev/cpuctl/foreground_window/cpu.uclamp.latency_sensitive 1
     write /proc/sys/vm/page-cluster 0
-    write /proc/sys/vm/swappiness 140
+    write /proc/sys/vm/swappiness 60
     write /sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us 500
-    # The big cluster's switches also move its DDR floor: no faster than 2 ms.
-    write /sys/devices/system/cpu/cpufreq/policy4/schedutil/rate_limit_us 2000
+    write /sys/devices/system/cpu/cpufreq/policy4/schedutil/rate_limit_us 500
     write /sys/block/sda/queue/read_ahead_kb 128
     write /sys/block/sdb/queue/read_ahead_kb 128
     write /sys/block/sdc/queue/read_ahead_kb 128
@@ -249,4 +249,4 @@ service joan_timekeep /vendor/bin/joan_timekeep
     user system
     group system
     capabilities SYS_TIME
-    oneshot
+    disabled

@@ -19,13 +19,16 @@
 #include <linux/fs.h>
 #include <linux/ioctl.h>
 #include <linux/iosys-map.h>
+#include <linux/kref.h>
 #include <linux/list.h>
 #include <linux/miscdevice.h>
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/platform_device.h>
+#include <linux/pm_wakeup.h>
 #include <linux/scatterlist.h>
+#include <linux/sched/signal.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/wait.h>
@@ -196,6 +199,7 @@ struct qsee_app_entry {
 
 struct qsee_listener_entry {
 	struct list_head list;
+	struct kref refcount;
 	u32 listener_id;
 	struct qsee_dmabuf sb;
 	void __user *virt_sb_base;
@@ -204,6 +208,7 @@ struct qsee_listener_entry {
 	wait_queue_head_t send_resp_wq;
 	int rcv_req_flag;
 	int send_resp_flag;
+	bool waiting_resp;
 	bool abort;
 	/* Pending modfd buffers for listener responses (cleaned after SMC) */
 	struct qsee_dmabuf modfd_bufs[MAX_ION_FD];
@@ -370,6 +375,28 @@ static void qsee_cleanup_listener_modfd(struct qsee_listener_entry *lstnr)
 	}
 }
 
+static void qsee_listener_release(struct kref *kref)
+{
+	struct qsee_listener_entry *lstnr =
+		container_of(kref, struct qsee_listener_entry, refcount);
+
+	qsee_cleanup_listener_modfd(lstnr);
+	qsee_unpin_dmabuf(&lstnr->sb);
+	kfree(lstnr);
+}
+
+static inline void qsee_scm_lock(void)
+{
+	mutex_lock(&qsee_app_call_lock);
+	pm_stay_awake(qsee_dma_dev);
+}
+
+static inline void qsee_scm_unlock(void)
+{
+	pm_relax(qsee_dma_dev);
+	mutex_unlock(&qsee_app_call_lock);
+}
+
 /*
  * Drive the QSEE incomplete / blocked-on-listener handshake loop until TZ
  * completes the transaction or fails. Caller must hold qsee_app_call_lock.
@@ -399,16 +426,23 @@ static int qsee_process_incomplete(u64 res[3])
 				SCM_ARGS2(SCM_VAL, SCM_VAL), args, res);
 			return ret ? ret : -EINVAL;
 		}
+		kref_get(&lstnr->refcount);
+		qsee_cleanup_listener_modfd(lstnr);
 		qsee_sync_for_cpu(&lstnr->sb);
 		lstnr->send_resp_flag = 0;
+		lstnr->waiting_resp = true;
 		lstnr->rcv_req_flag = 1;
 		wake_up_interruptible(&lstnr->rcv_req_wq);
 		mutex_unlock(&qsee_listener_lock);
 
-		/* Wait for userspace listener to finish servicing request */
-		ret = wait_event_interruptible(lstnr->send_resp_wq,
-					       lstnr->send_resp_flag ||
-					       lstnr->abort);
+		/*
+		 * Wait for userspace listener to finish servicing request.
+		 * Use wait_event_killable so PM freezer fake signals never
+		 * abort in-flight gpfs/rpmb/time TrustZone transactions.
+		 */
+		ret = wait_event_killable(lstnr->send_resp_wq,
+					  lstnr->send_resp_flag ||
+					  lstnr->abort);
 		if (ret || lstnr->abort) {
 			status = (u32)-1;
 			pr_warn("listener %u wait interrupted/aborted (%d)\n",
@@ -416,6 +450,7 @@ static int qsee_process_incomplete(u64 res[3])
 		}
 
 		mutex_lock(&qsee_listener_lock);
+		lstnr->waiting_resp = false;
 		lstnr->send_resp_flag = 0;
 		qsee_sync_for_tz(&lstnr->sb);
 		mutex_unlock(&qsee_listener_lock);
@@ -429,6 +464,7 @@ static int qsee_process_incomplete(u64 res[3])
 		mutex_lock(&qsee_listener_lock);
 		qsee_cleanup_listener_modfd(lstnr);
 		mutex_unlock(&qsee_listener_lock);
+		kref_put(&lstnr->refcount, qsee_listener_release);
 
 		if (ret) {
 			pr_err("listener %u response SCM failed: %d\n",
@@ -541,14 +577,14 @@ static int __maybe_unused qsee_load_commonlib(const char *name)
 	args[0] = mdt_len;
 	args[1] = total_len;
 	args[2] = pa;
-	mutex_lock(&qsee_app_call_lock);
+	qsee_scm_lock();
 	ret = qcom_scm_qseecom_raw_call(TZ_OWNER_QSEE_OS, TZ_SVC_APP_MGR, 0x07,
 					SCM_ARGS3(SCM_VAL, SCM_VAL, SCM_VAL),
 					args, res);
 	if (!ret && (res[0] == QSEOS_RESULT_INCOMPLETE ||
 		     res[0] == QSEOS_RESULT_BLOCKED_ON_LISTENER))
 		ret = qsee_process_incomplete(res);
-	mutex_unlock(&qsee_app_call_lock);
+	qsee_scm_unlock();
 
 	if (ret || res[0] != QSEOS_RESULT_SUCCESS) {
 		pr_err("load %s failed: ret=%d res=0x%llx\n", name, ret, res[0]);
@@ -853,14 +889,14 @@ static int qsee_ioctl_load_app(struct qsee_dev_handle *data, void __user *argp)
 			req.img_name, req.mdt_len, req.img_len,
 			&img_buf.pa, req.app_arch);
 
-		mutex_lock(&qsee_app_call_lock);
+		qsee_scm_lock();
 		ret = qcom_scm_qseecom_raw_call(
 			TZ_OWNER_QSEE_OS, TZ_SVC_APP_MGR, 0x01,
 			SCM_ARGS3(SCM_VAL, SCM_VAL, SCM_VAL), args, res);
 		if (!ret && (res[0] == QSEOS_RESULT_INCOMPLETE ||
 			     res[0] == QSEOS_RESULT_BLOCKED_ON_LISTENER))
 			ret = qsee_process_incomplete(res);
-		mutex_unlock(&qsee_app_call_lock);
+		qsee_scm_unlock();
 
 		qsee_unpin_dmabuf(&img_buf);
 
@@ -932,14 +968,14 @@ static int qsee_unload_app(struct qsee_dev_handle *data)
 
 	if (do_shutdown) {
 		args[0] = app_id;
-		mutex_lock(&qsee_app_call_lock);
+		qsee_scm_lock();
 		ret = qcom_scm_qseecom_raw_call(
 			TZ_OWNER_QSEE_OS, TZ_SVC_APP_MGR, 0x02,
 			SCM_ARGS1(SCM_VAL), args, res);
 		if (!ret && (res[0] == QSEOS_RESULT_INCOMPLETE ||
 			     res[0] == QSEOS_RESULT_BLOCKED_ON_LISTENER))
 			ret = qsee_process_incomplete(res);
-		mutex_unlock(&qsee_app_call_lock);
+		qsee_scm_unlock();
 		pr_info("TA '%s' (app_id=%u) shutdown (ret=%d res=0x%llx)\n",
 			data->app_name, app_id, ret, res[0]);
 	}
@@ -1000,7 +1036,7 @@ static int qsee_send_cmd_common(struct qsee_dev_handle *data,
 	args[3] = data->sb.pa + rsp_off;
 	args[4] = rsp_len;
 
-	mutex_lock(&qsee_app_call_lock);
+	qsee_scm_lock();
 	ret = qcom_scm_qseecom_raw_call(
 		TZ_OWNER_TZ_APPS, TZ_SVC_APP_ID_PLACEHOLDER, 0x01,
 		SCM_ARGS5(SCM_VAL, SCM_RW, SCM_VAL, SCM_RW, SCM_VAL),
@@ -1008,7 +1044,7 @@ static int qsee_send_cmd_common(struct qsee_dev_handle *data,
 	if (!ret && (res[0] == QSEOS_RESULT_INCOMPLETE ||
 		     res[0] == QSEOS_RESULT_BLOCKED_ON_LISTENER))
 		ret = qsee_process_incomplete(res);
-	mutex_unlock(&qsee_app_call_lock);
+	qsee_scm_unlock();
 
 	qsee_sync_for_cpu(&data->sb);
 
@@ -1059,15 +1095,10 @@ static int qsee_ioctl_register_listener(struct qsee_dev_handle *data,
 
 	if (copy_from_user(&req, argp, sizeof(req)))
 		return -EFAULT;
-	if (!req.sb_size || req.ifd_data_fd < 0)
+	if (!req.listener_id || !req.sb_size || req.ifd_data_fd < 0)
 		return -EINVAL;
-
-	mutex_lock(&qsee_listener_lock);
-	if (qsee_find_listener_locked(req.listener_id)) {
-		mutex_unlock(&qsee_listener_lock);
+	if (data->type != QSEE_GENERIC)
 		return -EBUSY;
-	}
-	mutex_unlock(&qsee_listener_lock);
 
 	lstnr = kzalloc(sizeof(*lstnr), GFP_KERNEL);
 	if (!lstnr)
@@ -1084,6 +1115,7 @@ static int qsee_ioctl_register_listener(struct qsee_dev_handle *data,
 		return -EINVAL;
 	}
 
+	kref_init(&lstnr->refcount);
 	lstnr->listener_id = req.listener_id;
 	lstnr->virt_sb_base = req.virt_sb_base;
 	lstnr->sb_len = req.sb_size;
@@ -1093,6 +1125,17 @@ static int qsee_ioctl_register_listener(struct qsee_dev_handle *data,
 	args[0] = req.listener_id;
 	args[1] = lstnr->sb.pa;
 	args[2] = req.sb_size;
+
+	qsee_scm_lock();
+	mutex_lock(&qsee_listener_lock);
+	if (qsee_find_listener_locked(req.listener_id)) {
+		mutex_unlock(&qsee_listener_lock);
+		qsee_scm_unlock();
+		qsee_unpin_dmabuf(&lstnr->sb);
+		kfree(lstnr);
+		return -EBUSY;
+	}
+	mutex_unlock(&qsee_listener_lock);
 
 	/* Try SMCINVOKE listener register (0x06), fallback to legacy (0x01) */
 	ret = qcom_scm_qseecom_raw_call(
@@ -1104,6 +1147,7 @@ static int qsee_ioctl_register_listener(struct qsee_dev_handle *data,
 			SCM_ARGS3(SCM_VAL, SCM_RW, SCM_VAL), args, res);
 	}
 	if (ret || res[0] != QSEOS_RESULT_SUCCESS) {
+		qsee_scm_unlock();
 		pr_err("register listener %u failed: ret=%d res=0x%llx\n",
 		       req.listener_id, ret, res[0]);
 		qsee_unpin_dmabuf(&lstnr->sb);
@@ -1114,6 +1158,7 @@ static int qsee_ioctl_register_listener(struct qsee_dev_handle *data,
 	mutex_lock(&qsee_listener_lock);
 	list_add_tail(&lstnr->list, &qsee_listener_list);
 	mutex_unlock(&qsee_listener_lock);
+	qsee_scm_unlock();
 
 	data->type = QSEE_LISTENER_SERVICE;
 	data->listener_id = req.listener_id;
@@ -1128,6 +1173,7 @@ static int qsee_unregister_listener(struct qsee_dev_handle *data)
 	u64 args[10] = {};
 	u64 res[3] = {};
 	u32 id = data->listener_id;
+	int ret = 0;
 
 	if (data->type != QSEE_LISTENER_SERVICE || !id)
 		return 0;
@@ -1137,23 +1183,31 @@ static int qsee_unregister_listener(struct qsee_dev_handle *data)
 	if (lstnr) {
 		lstnr->abort = true;
 		wake_up_interruptible(&lstnr->rcv_req_wq);
-		wake_up_interruptible(&lstnr->send_resp_wq);
+		wake_up_all(&lstnr->send_resp_wq);
 		list_del(&lstnr->list);
 	}
 	mutex_unlock(&qsee_listener_lock);
 
 	data->listener_id = 0;
+	data->type = QSEE_GENERIC;
 
 	if (lstnr) {
 		args[0] = id;
-		qcom_scm_qseecom_raw_call(TZ_OWNER_QSEE_OS, TZ_SVC_LISTENER,
-					  0x02, SCM_ARGS1(SCM_VAL), args, res);
-		qsee_cleanup_listener_modfd(lstnr);
-		qsee_unpin_dmabuf(&lstnr->sb);
-		kfree(lstnr);
-		pr_info("unregistered listener 0x%x\n", id);
+		qsee_scm_lock();
+		ret = qcom_scm_qseecom_raw_call(TZ_OWNER_QSEE_OS,
+						TZ_SVC_LISTENER, 0x02,
+						SCM_ARGS1(SCM_VAL), args, res);
+		qsee_scm_unlock();
+		if (!ret && res[0] == QSEOS_RESULT_SUCCESS) {
+			kref_put(&lstnr->refcount, qsee_listener_release);
+			pr_info("unregistered listener 0x%x\n", id);
+		} else {
+			pr_err("unregister listener 0x%x failed (ret=%d res=0x%llx); keeping sb pinned\n",
+			       id, ret, res[0]);
+			ret = ret ? ret : -EIO;
+		}
 	}
-	return 0;
+	return ret;
 }
 
 static int qsee_ioctl_receive_req(struct qsee_dev_handle *data)
@@ -1163,20 +1217,28 @@ static int qsee_ioctl_receive_req(struct qsee_dev_handle *data)
 
 	mutex_lock(&qsee_listener_lock);
 	lstnr = qsee_find_listener_locked(data->listener_id);
+	if (lstnr)
+		kref_get(&lstnr->refcount);
 	mutex_unlock(&qsee_listener_lock);
 	if (!lstnr)
 		return -ENODATA;
 
-	ret = wait_event_interruptible(lstnr->rcv_req_wq,
-				       lstnr->rcv_req_flag || lstnr->abort);
-	if (ret)
+	ret = wait_event_state(lstnr->rcv_req_wq,
+			       lstnr->rcv_req_flag || lstnr->abort,
+			       TASK_INTERRUPTIBLE | TASK_FREEZABLE);
+	if (ret) {
+		kref_put(&lstnr->refcount, qsee_listener_release);
 		return -ERESTARTSYS;
-	if (lstnr->abort)
+	}
+	if (lstnr->abort) {
+		kref_put(&lstnr->refcount, qsee_listener_release);
 		return -ENODEV;
+	}
 
 	mutex_lock(&qsee_listener_lock);
 	lstnr->rcv_req_flag = 0;
 	mutex_unlock(&qsee_listener_lock);
+	kref_put(&lstnr->refcount, qsee_listener_release);
 	return 0;
 }
 
@@ -1186,9 +1248,9 @@ static int qsee_ioctl_send_resp(struct qsee_dev_handle *data)
 
 	mutex_lock(&qsee_listener_lock);
 	lstnr = qsee_find_listener_locked(data->listener_id);
-	if (lstnr) {
+	if (lstnr && lstnr->waiting_resp && !lstnr->rcv_req_flag) {
 		lstnr->send_resp_flag = 1;
-		wake_up_interruptible(&lstnr->send_resp_wq);
+		wake_up_all(&lstnr->send_resp_wq);
 	}
 	mutex_unlock(&qsee_listener_lock);
 	return lstnr ? 0 : -EINVAL;
@@ -1212,6 +1274,11 @@ static int qsee_ioctl_send_modfd_resp(struct qsee_dev_handle *data,
 		mutex_unlock(&qsee_listener_lock);
 		return -EINVAL;
 	}
+	if (!lstnr->waiting_resp || lstnr->rcv_req_flag) {
+		qsee_cleanup_listener_modfd(lstnr);
+		mutex_unlock(&qsee_listener_lock);
+		return 0;
+	}
 
 	sb_base = (uintptr_t)lstnr->virt_sb_base;
 	resp_addr = (uintptr_t)req.resp_buf_ptr;
@@ -1225,6 +1292,7 @@ static int qsee_ioctl_send_modfd_resp(struct qsee_dev_handle *data,
 		return -EINVAL;
 	}
 
+	qsee_cleanup_listener_modfd(lstnr);
 	qsee_sync_for_cpu(&lstnr->sb);
 	ret = qsee_patch_modfd(&lstnr->sb, lstnr->sb.map.vaddr,
 			       resp_off, req.resp_len, req.ifd_data, is_64bit,
@@ -1232,7 +1300,7 @@ static int qsee_ioctl_send_modfd_resp(struct qsee_dev_handle *data,
 			       lstnr->modfd_lens, lstnr->modfd_active);
 	if (!ret) {
 		lstnr->send_resp_flag = 1;
-		wake_up_interruptible(&lstnr->send_resp_wq);
+		wake_up_all(&lstnr->send_resp_wq);
 	}
 	mutex_unlock(&qsee_listener_lock);
 	return ret;
@@ -1251,20 +1319,24 @@ static int qsee_ioctl_load_external_elf(void __user *argp)
 	ret = qsee_pin_dmabuf(req.ifd_data_fd, true, false, &img_buf);
 	if (ret)
 		return ret;
+	if (req.mdt_len > img_buf.len || req.img_len > img_buf.len) {
+		qsee_unpin_dmabuf(&img_buf);
+		return -EINVAL;
+	}
 	qsee_sync_for_tz(&img_buf);
 
 	args[0] = req.mdt_len;
 	args[1] = req.img_len;
 	args[2] = img_buf.pa;
 
-	mutex_lock(&qsee_app_call_lock);
+	qsee_scm_lock();
 	ret = qcom_scm_qseecom_raw_call(TZ_OWNER_QSEE_OS, TZ_SVC_EXTERNAL, 0x01,
 					SCM_ARGS3(SCM_VAL, SCM_VAL, SCM_VAL),
 					args, res);
 	if (!ret && (res[0] == QSEOS_RESULT_INCOMPLETE ||
 		     res[0] == QSEOS_RESULT_BLOCKED_ON_LISTENER))
 		ret = qsee_process_incomplete(res);
-	mutex_unlock(&qsee_app_call_lock);
+	qsee_scm_unlock();
 
 	qsee_unpin_dmabuf(&img_buf);
 	return (ret || res[0] != QSEOS_RESULT_SUCCESS) ? -EFAULT : 0;
@@ -1275,10 +1347,10 @@ static int qsee_ioctl_unload_external_elf(void)
 	u64 res[3] = {};
 	int ret;
 
-	mutex_lock(&qsee_app_call_lock);
+	qsee_scm_lock();
 	ret = qcom_scm_qseecom_raw_call(TZ_OWNER_QSEE_OS, TZ_SVC_EXTERNAL, 0x02,
 					0, NULL, res);
-	mutex_unlock(&qsee_app_call_lock);
+	qsee_scm_unlock();
 	return ret;
 }
 
@@ -1304,12 +1376,14 @@ static int qsee_release(struct inode *inode, struct file *file)
 	if (!data)
 		return 0;
 
+	mutex_lock(&data->lock);
 	if (data->type == QSEE_LISTENER_SERVICE)
 		qsee_unregister_listener(data);
 	else if (data->type == QSEE_CLIENT_APP)
 		qsee_unload_app(data);
 
 	qsee_unpin_dmabuf(&data->sb);
+	mutex_unlock(&data->lock);
 	kfree(data);
 	return 0;
 }
@@ -1318,28 +1392,56 @@ static long qsee_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	struct qsee_dev_handle *data = file->private_data;
 	void __user *argp = (void __user *)arg;
+	long ret;
 
 	switch (cmd) {
 	case QSEECOM_IOCTL_GET_QSEOS_VERSION_REQ:
 		return qsee_ioctl_get_version(argp);
 	case QSEECOM_IOCTL_APP_LOADED_QUERY_REQ:
-		return qsee_ioctl_query_app_loaded(data, argp);
+		mutex_lock(&data->lock);
+		ret = qsee_ioctl_query_app_loaded(data, argp);
+		mutex_unlock(&data->lock);
+		return ret;
 	case QSEECOM_IOCTL_SET_MEM_PARAM_REQ:
-		return qsee_ioctl_set_mem_param(data, argp);
+		mutex_lock(&data->lock);
+		ret = qsee_ioctl_set_mem_param(data, argp);
+		mutex_unlock(&data->lock);
+		return ret;
 	case QSEECOM_IOCTL_LOAD_APP_REQ:
-		return qsee_ioctl_load_app(data, argp);
+		mutex_lock(&data->lock);
+		ret = qsee_ioctl_load_app(data, argp);
+		mutex_unlock(&data->lock);
+		return ret;
 	case QSEECOM_IOCTL_UNLOAD_APP_REQ:
-		return qsee_unload_app(data);
+		mutex_lock(&data->lock);
+		ret = qsee_unload_app(data);
+		mutex_unlock(&data->lock);
+		return ret;
 	case QSEECOM_IOCTL_SEND_CMD_REQ:
-		return qsee_ioctl_send_cmd(data, argp);
+		mutex_lock(&data->lock);
+		ret = qsee_ioctl_send_cmd(data, argp);
+		mutex_unlock(&data->lock);
+		return ret;
 	case QSEECOM_IOCTL_SEND_MODFD_CMD_REQ:
-		return qsee_ioctl_send_modfd_cmd(data, argp, false);
+		mutex_lock(&data->lock);
+		ret = qsee_ioctl_send_modfd_cmd(data, argp, false);
+		mutex_unlock(&data->lock);
+		return ret;
 	case QSEECOM_IOCTL_SEND_MODFD_CMD_64_REQ:
-		return qsee_ioctl_send_modfd_cmd(data, argp, true);
+		mutex_lock(&data->lock);
+		ret = qsee_ioctl_send_modfd_cmd(data, argp, true);
+		mutex_unlock(&data->lock);
+		return ret;
 	case QSEECOM_IOCTL_REGISTER_LISTENER_REQ:
-		return qsee_ioctl_register_listener(data, argp);
+		mutex_lock(&data->lock);
+		ret = qsee_ioctl_register_listener(data, argp);
+		mutex_unlock(&data->lock);
+		return ret;
 	case QSEECOM_IOCTL_UNREGISTER_LISTENER_REQ:
-		return qsee_unregister_listener(data);
+		mutex_lock(&data->lock);
+		ret = qsee_unregister_listener(data);
+		mutex_unlock(&data->lock);
+		return ret;
 	case QSEECOM_IOCTL_RECEIVE_REQ:
 		return qsee_ioctl_receive_req(data);
 	case QSEECOM_IOCTL_SEND_RESP_REQ:
@@ -1368,14 +1470,13 @@ static const struct file_operations qsee_fops = {
 	.open		= qsee_open,
 	.release	= qsee_release,
 	.unlocked_ioctl	= qsee_ioctl,
-	.compat_ioctl	= qsee_ioctl,
 };
 
 static struct miscdevice qsee_misc = {
 	.minor	= MISC_DYNAMIC_MINOR,
 	.name	= "qseecom",
 	.fops	= &qsee_fops,
-	.mode	= 0666,
+	.mode	= 0660,
 };
 
 static int __init qseecom_joan_init(void)
@@ -1402,9 +1503,11 @@ static int __init qseecom_joan_init(void)
 		platform_device_unregister(qsee_pdev);
 		return ret;
 	}
+	device_init_wakeup(qsee_dma_dev, true);
 
 	ret = misc_register(&qsee_misc);
 	if (ret) {
+		device_init_wakeup(qsee_dma_dev, false);
 		platform_device_unregister(qsee_pdev);
 		return ret;
 	}
@@ -1416,6 +1519,7 @@ static int __init qseecom_joan_init(void)
 static void __exit qseecom_joan_exit(void)
 {
 	misc_deregister(&qsee_misc);
+	device_init_wakeup(qsee_dma_dev, false);
 	platform_device_unregister(qsee_pdev);
 }
 

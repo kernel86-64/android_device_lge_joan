@@ -21,6 +21,7 @@ void *qcril_am_bridge_start(void *ctx,
                             qcril_am_set_params_fn set_cb,
                             qcril_am_get_params_fn get_cb);
 void qcril_am_bridge_stop(void *handle);
+void qcril_am_bridge_notify_audio_ready(void *handle);
 
 #ifdef __cplusplus
 }

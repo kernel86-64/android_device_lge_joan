@@ -11,9 +11,19 @@ set -euo pipefail
 
 TOP="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 LUNCH_TARGET="${LUNCH_TARGET:-lineage_joan-cp2a-userdebug}"
-JOBS="${JOBS:-4}"
+JOBS="${JOBS:-10}"
+GOMEMLIMIT_VAL="${GOMEMLIMIT:-16GiB}"
+IO_READ_MAX="${IO_READ_MAX:-350M}"
+IO_WRITE_MAX="${IO_WRITE_MAX:-120M}"
 LOG_DIR="${LOG_DIR:-/tmp/joan-dual-build}"
 STAGE_DIR="$LOG_DIR/stage"
+
+if [[ -z "${IO_DEV:-}" ]]; then
+    _src="$(findmnt -no SOURCE --target "$TOP" | sed 's/\[.*\]//')"
+    _pk="$(lsblk -no PKNAME "$_src" 2>/dev/null | head -n 1 || true)"
+    IO_DEV="${_pk:+/dev/$_pk}"
+    IO_DEV="${IO_DEV:-$_src}"
+fi
 
 BUILD_VANILLA=1
 BUILD_GMS=1
@@ -48,15 +58,23 @@ run_variant() {
     local log_file="$LOG_DIR/build-${variant}.log"
     : > "$log_file"
 
-    echo "=== Building joan ($variant, WITH_GMS=$with_gms) ==="
+    echo "=== Building joan ($variant, WITH_GMS=$with_gms, -j$JOBS, IO $IO_DEV R=$IO_READ_MAX W=$IO_WRITE_MAX) ==="
     echo "Log: $log_file"
 
+    local -a io_args=()
+    if [[ -n "$IO_DEV" && -b "$IO_DEV" ]]; then
+        io_args=(-p IOAccounting=yes)
+        [[ -n "$IO_READ_MAX" ]] && io_args+=(-p "IOReadBandwidthMax=$IO_DEV $IO_READ_MAX")
+        [[ -n "$IO_WRITE_MAX" ]] && io_args+=(-p "IOWriteBandwidthMax=$IO_DEV $IO_WRITE_MAX")
+    fi
+
     systemd-run --user --scope --unit="joan-${variant,,}-$(date +%s)" \
-        -p MemoryHigh=22G -p MemoryMax=27G -p MemorySwapMax=10G \
+        -p MemoryHigh=25G -p MemoryMax=27G -p MemorySwapMax=18G \
+        "${io_args[@]}" \
         -- nice -n10 ionice -c3 bash -lc "
 set -euo pipefail
 cd '$TOP'
-export GOMEMLIMIT=18GiB
+export GOMEMLIMIT='$GOMEMLIMIT_VAL'
 export USE_CCACHE=1
 export CCACHE_EXEC=/home/kernel64/.local/bin/ccache
 export CCACHE_DIR=/home/kernel64/.ccache
@@ -67,7 +85,9 @@ source build/envsetup.sh
 lunch '$LUNCH_TARGET'
 export USE_CCACHE=1
 export CC_WRAPPER=/home/kernel64/.local/bin/ccache
-m installclean -j'$JOBS'
+if [[ '${SKIP_FIRST_INSTALLCLEAN:-0}' != '1' || '$variant' != 'VANILLA' ]]; then
+    m installclean -j'$JOBS'
+fi
 m bacon -j'$JOBS'
 " 2>&1 | tee "$log_file"
 

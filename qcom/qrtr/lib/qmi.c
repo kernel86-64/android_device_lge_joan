@@ -575,8 +575,8 @@ static int qmi_decode_string_elem(struct qmi_elem_info *ei_array,
 		decoded_bytes += rc;
 	}
 
-	if (string_len > temp_ei->elem_len) {
-		LOGW("%s: String len %d > Max Len %d\n",
+	if (string_len >= temp_ei->elem_len) {
+		LOGW("%s: String len %d >= Max Len %d\n",
 		     __func__, string_len, temp_ei->elem_len);
 		return -EINVAL;
 	} else if (string_len > tlv_len) {

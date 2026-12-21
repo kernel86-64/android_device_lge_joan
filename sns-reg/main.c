@@ -265,23 +265,44 @@ int main(int argc, const char **argv)
 	}
 
 	while (true) {
-		pollfds = qrtr_poll(sock, -1);
-		if (!pollfds)
-			continue;
+		ssize_t recv_len;
 
-		ret = qrtr_recvfrom(
+		pollfds = qrtr_poll(sock, -1);
+		if (pollfds <= 0) {
+			if (pollfds < 0 && errno != EINTR)
+				fprintf(stderr, "qrtr_poll failed: %s\n", strerror(errno));
+			continue;
+		}
+
+		recv_len = qrtr_recvfrom(
 			sock,
 			buffer,
 			BUFFER_LEN,
 			&sq.sq_node,
 			&sq.sq_port
 		);
-		if (ret < 0) {
-			fprintf(stderr, "Failed to receive QRTR packet\n");
+		if (recv_len < 0) {
+			if (errno == EINTR || errno == EAGAIN)
+				continue;
+			if (errno == ENETRESET) {
+				close(sock);
+				sock = socket(AF_QIPCRTR, SOCK_DGRAM, 0);
+				if (sock < 0 ||
+				    qrtr_publish(sock, SNS_REG_QMI_SVC_ID,
+						 SNS_REG_QMI_SVC_V1,
+						 SNS_REG_QMI_INS_ID)) {
+					if (sock >= 0)
+						close(sock);
+					fprintf(stderr, "Failed to re-publish SNS_REG after ENETRESET\n");
+					return 1;
+				}
+				continue;
+			}
+			fprintf(stderr, "Failed to receive QRTR packet: %s\n", strerror(errno));
 			continue;
 		}
 
-		ret = qrtr_decode(&packet, buffer, BUFFER_LEN, &sq);
+		ret = qrtr_decode(&packet, buffer, (size_t)recv_len, &sq);
 		if (ret < 0) {
 			fprintf(stderr, "Failed to decode QRTR packet\n");
 			continue;
@@ -290,7 +311,12 @@ int main(int argc, const char **argv)
 		if (packet.type != QRTR_TYPE_DATA)
 			continue;
 
+		if (packet.data_len < sizeof(struct qmi_header))
+			continue;
+
 		header = (struct qmi_header *)packet.data;
+		if (sizeof(struct qmi_header) + header->msg_len > packet.data_len)
+			continue;
 		packet.data_len = sizeof(struct qmi_header) + header->msg_len;
 
 		if (header->msg_id == SNS_REG_GROUP_MSG_ID)

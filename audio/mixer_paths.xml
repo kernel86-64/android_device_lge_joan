@@ -56,13 +56,15 @@
     <ctl name="AMIC MUX8" value="ZERO" />
     <ctl name="TX COPP Topology" value="None" />
     <ctl name="Headphone Mode" value="Low Power Bypass" />
-    <ctl name="Speaker Playback Volume" value="8" />
+    <ctl name="Headphone Playback Volume" value="255" />
+    <ctl name="Headphone Playback Switch" value="1" />
+    <ctl name="Speaker Playback Volume" value="11" />
     <ctl name="RX0 Digital Volume" value="84" />
     <ctl name="RX1 Digital Volume" value="84" />
     <ctl name="RX2 Digital Volume" value="84" />
     <ctl name="EAR PA Volume" value="4" />
-    <ctl name="HPHL Volume" value="20" />
-    <ctl name="HPHR Volume" value="20" />
+    <ctl name="HPHL Volume" value="24" />
+    <ctl name="HPHR Volume" value="24" />
     <ctl name="DEC0 Volume" value="84" />
     <ctl name="DEC6 Volume" value="84" />
     <ctl name="DEC7 Volume" value="84" />
@@ -190,5 +192,9 @@
         <ctl name="CDC_IF TX0 MUX" value="DEC0" />
         <ctl name="ADC MUX0" value="AMIC" />
         <ctl name="AMIC MUX0" value="ADC2" />
+    </path>
+
+    <path name="voice-rec-mic">
+        <ctl name="MultiMedia2 Mixer SLIMBUS_0_TX" value="1" />
     </path>
 </mixer>

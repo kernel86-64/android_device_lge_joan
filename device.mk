@@ -155,10 +155,11 @@ PRODUCT_VENDOR_PROPERTIES += \
     vendor.gralloc.disable_ubwc=0 \
     vendor.hwc.drm.device=/dev/dri/joan-display \
     ro.vendor.hwc.use_overlay_planes=1 \
-    ro.vendor.hwc.drm.max_planes=6 \
+    ro.vendor.hwc.drm.max_planes=3 \
     debug.hwui.renderer=skiagl \
     debug.renderengine.backend=skiaglthreaded \
-    ro.surface_flinger.max_frame_buffer_acquired_buffers=3
+    ro.surface_flinger.max_frame_buffer_acquired_buffers=3 \
+    ro.surface_flinger.uclamp.min=440
 
 PRODUCT_SYSTEM_PROPERTIES += \
     debug.hwui.use_hint_manager=true \
@@ -233,7 +234,7 @@ PRODUCT_COPY_FILES += \
     $(AUDIO_POLICY_CONFIG_DIR)/r_submix_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/r_submix_audio_policy_configuration.xml \
     $(AUDIO_POLICY_CONFIG_DIR)/usb_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/usb_audio_policy_configuration.xml \
     $(AUDIO_POLICY_CONFIG_DIR)/audio_policy_volumes.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_volumes.xml \
-    $(AUDIO_POLICY_CONFIG_DIR)/default_volume_tables.xml:$(TARGET_COPY_OUT_VENDOR)/etc/default_volume_tables.xml \
+    $(LOCAL_PATH)/audio/default_volume_tables.xml:$(TARGET_COPY_OUT_VENDOR)/etc/default_volume_tables.xml \
     $(AUDIO_POLICY_CONFIG_DIR)/surround_sound_configuration_5_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/surround_sound_configuration_5_0.xml
 PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.audio.output.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.audio.output.xml
@@ -262,6 +263,7 @@ PRODUCT_PRODUCT_PROPERTIES += \
     bluetooth.profile.pan.panu.enabled=true \
     bluetooth.profile.pbap.server.enabled=true \
     bluetooth.profile.sap.server.enabled=true \
+    bluetooth.hardware.degraded_performance_mode.enabled=true \
     persist.bluetooth.a2dp_offload.disabled=true
 
 # Wi-Fi: AIDL IWifi for interface management, wificond for nl80211 scans,
@@ -277,6 +279,11 @@ PRODUCT_PACKAGES += \
 PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.wifi.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.wifi.xml \
     $(LOCAL_PATH)/wifi/wpa_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/wpa_supplicant_overlay.conf
+# Create SoftAP on a dedicated virtual AP interface (wlan1) via nl80211
+# NL80211_CMD_NEW_INTERFACE instead of reusing UP STATION wlan0, avoiding
+# -EBUSY iftype-change DOWN/UP cycles that abort SoftApManager.
+PRODUCT_VENDOR_PROPERTIES += \
+    ro.vendor.wifi.sap.interface=wlan1
 
 # Touch / USB host / misc features
 PRODUCT_COPY_FILES += \
@@ -427,6 +434,14 @@ PRODUCT_PACKAGES += \
 PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.telephony.gsm.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.telephony.gsm.xml \
     frameworks/native/data/etc/android.hardware.telephony.cdma.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.telephony.cdma.xml
+
+# Open-source IMS stack (VoLTE, VoWiFi/IWLAN, SMS-over-IMS, CarrierSettings).
+# Shipping API level 25 is below Q, so declare FEATURE_IPSEC_TUNNELS explicitly
+# for Iwlan's IPsec tunnel interfaces.
+$(call inherit-product, hardware/lineage/generic-ims/ims.mk)
+PRODUCT_PACKAGES += \
+    android.software.ipsec_tunnels.prebuilt.xml
+
 PRODUCT_VENDOR_PROPERTIES += \
     persist.vendor.radio.apm_sim_not_pwdn=1 \
     persist.vendor.radio.custom_ecc=1 \
@@ -442,10 +457,6 @@ PRODUCT_VENDOR_PROPERTIES += \
     telephony.lteOnCdmaDevice=1
 
 PRODUCT_SYSTEM_EXT_PROPERTIES += \
-    bluetooth.gd.start_timeout=30000 \
-    bluetooth.gd.stop_timeout=30000 \
-    ro.bluetooth.ble_start_timeout_delay=40000 \
-    ro.bluetooth.ble_stop_timeout_delay=40000 \
     ril.subscription.types=NV,RUIM
 
 # Power HAL profile (touch / launch boosts) for the mainline cpufreq and
@@ -462,7 +473,7 @@ PRODUCT_SOONG_NAMESPACES += \
 # Device Quick Settings: mainline Quad DAC and stepped torch control.
 PRODUCT_PACKAGES += JoanDeviceParts
 
-# LMKD tuning for 4 GiB RAM + 4 GiB zstd ZRAM
+# LMKD tuning for 4 GiB RAM + 4 GiB lz4 ZRAM
 PRODUCT_VENDOR_PROPERTIES += \
     ro.lmk.use_psi=true \
     ro.lmk.psi_partial_stall_ms=70 \

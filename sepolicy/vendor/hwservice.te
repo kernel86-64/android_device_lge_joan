@@ -1,1 +1,3 @@
 type hal_qcril_am_hwservice, hwservice_manager_type;
+type hal_nxp_nfc_hwservice, hwservice_manager_type;
+type hal_nxp_ese_hwservice, hwservice_manager_type;

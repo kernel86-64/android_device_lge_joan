@@ -30,6 +30,9 @@ allow netmgrd system_net_netd_hwservice:hwservice_manager find;
 binder_call(netmgrd, netd)
 allow netutils_wrapper netmgrd:fd use;
 allow netutils_wrapper netmgrd:fifo_file { read write getattr };
-allow netmgrd self:netlink_xfrm_socket { create bind read write getattr getopt setopt nlmsg_read };
+allow netmgrd self:netlink_xfrm_socket { create bind read write getattr getopt setopt nlmsg_read nlmsg };
+allow netmgrd netmgr_vendor_data_file:dir create_dir_perms;
+allow netmgrd netmgr_vendor_data_file:file create_file_perms;
+get_prop(netmgrd, radio_control_prop)
 set_prop(netmgrd, vendor_joan_prop)
 allow netmgrd vendor_sysfs_soc:file r_file_perms;

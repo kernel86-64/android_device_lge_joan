@@ -6,3 +6,4 @@ allow joan_btaddr self:bluetooth_socket create_socket_perms_no_ioctl;
 allow joan_btaddr self:capability net_admin;
 allow joan_btaddr sysfs:dir r_dir_perms;
 allow joan_btaddr sysfs:file r_file_perms;
+allow joan_btaddr vendor_sysfs_soc:file r_file_perms;

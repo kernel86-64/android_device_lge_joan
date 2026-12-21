@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Linear brightness values for the HWC HLG transfer function. Preserve the
-     former lux/backlight targets without quantizing low values to 8 bits. -->
+<!-- Linear brightness values calibrated for the HWC HLG OETF + mainline
+     sw43402_blmap pipeline (matching physical SW43402 DBV/luminance targets). -->
 <displayConfiguration>
     <name>LG V30 SW43402</name>
     <!-- Keep the same UI size when switching the physical display mode. -->
@@ -16,29 +16,79 @@
             <density>560</density>
         </density>
     </densityMapping>
+    <!-- ~39% slider, sysfs 103, DBV 125 (~133 nits). -->
+    <screenBrightnessDefault>0.055</screenBrightnessDefault>
     <autoBrightness enabled="true">
+        <brighteningLightDebounceMillis>1500</brighteningLightDebounceMillis>
+        <darkeningLightDebounceMillis>3500</darkeningLightDebounceMillis>
         <luxToBrightnessMapping>
             <map>
-                <point><first>0</first><second>0.002154299628</second></point>
-                <point><first>1</first><second>0.033219274638</second></point>
-                <point><first>2</first><second>0.041985133923</second></point>
-                <point><first>3</first><second>0.045778546713</second></point>
-                <point><first>4</first><second>0.046752531078</second></point>
-                <point><first>8</first><second>0.050750993208</second></point>
-                <point><first>12</first><second>0.053857490709</second></point>
-                <point><first>20</first><second>0.061464821223</second></point>
-                <point><first>33</first><second>0.066037421505</second></point>
-                <point><first>55</first><second>0.071983852364</second></point>
-                <point><first>90</first><second>0.078186594899</second></point>
-                <point><first>148</first><second>0.086005889551</second></point>
-                <point><first>245</first><second>0.101277081703</second></point>
-                <point><first>403</first><second>0.126859195042</second></point>
-                <point><first>665</first><second>0.163920702721</second></point>
-                <point><first>1097</first><second>0.236384172459</second></point>
-                <point><first>1808</first><second>0.391662534269</second></point>
-                <point><first>2981</first><second>0.633003743974</second></point>
-                <point><first>5000</first><second>1.000000000000</second></point>
+                <point><first>0</first><second>0.003937</second></point>
+                <point><first>1</first><second>0.006462</second></point>
+                <point><first>2</first><second>0.010519</second></point>
+                <point><first>3</first><second>0.014027</second></point>
+                <point><first>4</first><second>0.016256</second></point>
+                <point><first>8</first><second>0.021500</second></point>
+                <point><first>12</first><second>0.024228</second></point>
+                <point><first>20</first><second>0.027500</second></point>
+                <point><first>33</first><second>0.031500</second></point>
+                <point><first>55</first><second>0.035500</second></point>
+                <point><first>90</first><second>0.040500</second></point>
+                <point><first>148</first><second>0.047000</second></point>
+                <point><first>245</first><second>0.054500</second></point>
+                <point><first>403</first><second>0.062500</second></point>
+                <point><first>665</first><second>0.074000</second></point>
+                <point><first>1097</first><second>0.090000</second></point>
+                <point><first>1808</first><second>0.118000</second></point>
+                <point><first>2981</first><second>0.155000</second></point>
+                <point><first>5000</first><second>0.315000</second></point>
+                <point><first>10000</first><second>1.000000</second></point>
             </map>
         </luxToBrightnessMapping>
     </autoBrightness>
+    <ambientLightHorizonLong>5000</ambientLightHorizonLong>
+    <ambientLightHorizonShort>2000</ambientLightHorizonShort>
+    <!-- Linear brightness is compressed by HWC HLG + sw43402_blmap in the
+         indoor region; use tighter linear hysteresis (5% up / 8% down) so
+         normal room lighting transitions are not trapped in a deadband. -->
+    <displayBrightnessChangeThresholds>
+        <brighteningThresholds>
+            <minimum>0</minimum>
+            <brightnessThresholdPoints>
+                <brightnessThresholdPoint>
+                    <threshold>0</threshold>
+                    <percentage>5</percentage>
+                </brightnessThresholdPoint>
+            </brightnessThresholdPoints>
+        </brighteningThresholds>
+        <darkeningThresholds>
+            <minimum>0</minimum>
+            <brightnessThresholdPoints>
+                <brightnessThresholdPoint>
+                    <threshold>0</threshold>
+                    <percentage>8</percentage>
+                </brightnessThresholdPoint>
+            </brightnessThresholdPoints>
+        </darkeningThresholds>
+    </displayBrightnessChangeThresholds>
+    <ambientBrightnessChangeThresholds>
+        <brighteningThresholds>
+            <minimum>2</minimum>
+            <brightnessThresholdPoints>
+                <brightnessThresholdPoint>
+                    <threshold>0</threshold>
+                    <percentage>15</percentage>
+                </brightnessThresholdPoint>
+            </brightnessThresholdPoints>
+        </brighteningThresholds>
+        <darkeningThresholds>
+            <minimum>0</minimum>
+            <brightnessThresholdPoints>
+                <brightnessThresholdPoint>
+                    <threshold>0</threshold>
+                    <percentage>20</percentage>
+                </brightnessThresholdPoint>
+            </brightnessThresholdPoints>
+        </darkeningThresholds>
+    </ambientBrightnessChangeThresholds>
 </displayConfiguration>

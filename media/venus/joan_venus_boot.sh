@@ -23,23 +23,31 @@ if ! /vendor/bin/modprobe -a -d /vendor/lib/modules venus_core venus_dec venus_e
 fi
 attempt=0
 while [ "$attempt" -lt 20 ]; do
+    dec_node=""
+    enc_node=""
     for entry in /sys/class/video4linux/video*/name; do
         [ -r "$entry" ] || continue
         IFS= read -r name < "$entry"
-        [ "$name" = "qcom-venus-encoder" ] || continue
         node=${entry%/name}
         node=/dev/${node##*/}
         [ -c "$node" ] || continue
-        # ueventd owns later recreations; ensure this initial node is usable
-        # before the Codec2 store caches its first device enumeration.
-        chown system:camera "$node" || exit 1
-        chmod 0660 "$node" || exit 1
-        setprop vendor.joan.venus.ready 1
-        log -t joan_venus "Venus ready at $node"
-        exit 0
+        if [ "$name" = "qcom-venus-decoder" ]; then
+            dec_node="$node"
+        elif [ "$name" = "qcom-venus-encoder" ]; then
+            enc_node="$node"
+        fi
     done
+    if [ -n "$dec_node" ] && [ -n "$enc_node" ]; then
+        # ueventd owns later recreations; ensure both initial nodes are usable
+        # before the Codec2 store caches its first device enumeration.
+        chown system:camera "$dec_node" "$enc_node" || exit 1
+        chmod 0660 "$dec_node" "$enc_node" || exit 1
+        setprop vendor.joan.venus.ready 1
+        log -t joan_venus "Venus ready at $dec_node and $enc_node"
+        exit 0
+    fi
     attempt=$((attempt + 1))
     sleep 1
 done
-log -t joan_venus "Timed out waiting for the Venus encoder node"
+log -t joan_venus "Timed out waiting for Venus decoder/encoder nodes"
 exit 1

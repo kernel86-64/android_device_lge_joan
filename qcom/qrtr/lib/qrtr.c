@@ -192,8 +192,11 @@ int qrtr_recv(int sock, void *buf, unsigned int bsz)
 	int rc;
 
 	rc = recv(sock, buf, bsz, 0);
-	if (rc < 0)
+	if (rc < 0) {
+		int saved_errno = errno;
 		PLOGE("recv()");
+		errno = saved_errno;
+	}
 	return rc;
 }
 
@@ -206,7 +209,9 @@ int qrtr_recvfrom(int sock, void *buf, unsigned int bsz, uint32_t *node, uint32_
 	sl = sizeof(sq);
 	rc = recvfrom(sock, buf, bsz, 0, (void *)&sq, &sl);
 	if (rc < 0) {
+		int saved_errno = errno;
 		PLOGE("recvfrom()");
+		errno = saved_errno;
 		return rc;
 	}
 	if (node)

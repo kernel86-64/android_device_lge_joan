@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: The LineageOS Project
 # SPDX-License-Identifier: Apache-2.0
 #
-# LG V30 (joan, MSM8998) on a mainline-based 7.3 kernel.
+# LG V30 (joan, MSM8998) on a mainline-based kernel.
 #
 
 DEVICE_PATH := device/lge/joan
@@ -95,9 +95,28 @@ endif
 endif
 BOARD_KERNEL_IMAGE_NAME := Image.gz
 BOARD_KERNEL_APPEND_DTBS := qcom/msm8998-lg-joan.dtb
-TARGET_KERNEL_SOURCE := kernel/lge/joan-7.3
+TARGET_KERNEL_SOURCE := kernel/lge/joan
 TARGET_KERNEL_CONFIG := joan_defconfig
-TARGET_KERNEL_VERSION := 7.3
+# Set JOAN_BOOT_CONSOLE=true to build a kernel with fbcon/boot logs on screen.
+ifeq ($(JOAN_BOOT_CONSOLE),true)
+TARGET_KERNEL_CONFIG += joan_fbcon.config
+endif
+TARGET_KERNEL_VERSION := 7.4
+# Resolve host Rust toolchain and bindgen (>= 0.72.1) for Linux 7.4+ Rust Binder.
+# kernel.mk overrides PATH with prebuilts, so pass resolved paths explicitly.
+JOAN_RUST_SYSROOT ?= $(shell rustc --print sysroot 2>/dev/null)
+JOAN_RUSTC ?= $(if $(JOAN_RUST_SYSROOT),$(JOAN_RUST_SYSROOT)/bin/rustc,$(shell command -v rustc 2>/dev/null))
+JOAN_RUST_LIB_SRC ?= $(if $(JOAN_RUST_SYSROOT),$(JOAN_RUST_SYSROOT)/lib/rustlib/src/rust/library)
+JOAN_BINDGEN ?= $(shell command -v bindgen 2>/dev/null || ([ -x "$$HOME/.cargo/bin/bindgen" ] && echo "$$HOME/.cargo/bin/bindgen"))
+ifneq ($(JOAN_RUSTC),)
+TARGET_KERNEL_ADDITIONAL_FLAGS += RUSTC=$(JOAN_RUSTC) HOSTRUSTC=$(JOAN_RUSTC)
+endif
+ifneq ($(JOAN_BINDGEN),)
+TARGET_KERNEL_ADDITIONAL_FLAGS += BINDGEN=$(JOAN_BINDGEN)
+endif
+ifneq ($(JOAN_RUST_LIB_SRC),)
+TARGET_KERNEL_ADDITIONAL_FLAGS += RUST_LIB_SRC=$(JOAN_RUST_LIB_SRC)
+endif
 # kbuild modules are installed by Lineage kernel.mk alongside in-tree modules.
 TARGET_KERNEL_EXT_MODULE_ROOT := $(DEVICE_PATH)
 TARGET_KERNEL_EXT_MODULES_USE_MO := true
@@ -161,6 +180,7 @@ TARGET_RELEASETOOLS_EXTENSIONS := $(DEVICE_PATH)/releasetools
 
 # SELinux
 BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/vendor
+SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/private
 
 # VINTF
 # Legacy allocator/mapper are installed as joan-legacy-gralloc.xml by the
@@ -176,6 +196,10 @@ BOARD_HOSTAPD_DRIVER := NL80211
 # android.hardware.wifi-service uses. Scans/association are handled by
 # wificond/wpa_supplicant; QCA vendor offloads require separate validation.
 BOARD_WLAN_DEVICE := qcwcn
+# Single-mode V3 HAL (no legacy V1 chip-mode reconfigure / HAL stop+start on
+# SoftAP toggle), with mutually exclusive STA and AP so ath10k never hits
+# single-channel STA+AP conflicts while SoftAP uses a dedicated virtual wlan1.
+WIFI_HAL_INTERFACE_COMBINATIONS := {{{STA}, 1}, {{P2P}, 1}}, {{{AP}, 1}}
 
 # Bluetooth (WCN3990 via hci_qca, Linux HCI user channel)
 BOARD_HAVE_BLUETOOTH := true

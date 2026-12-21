@@ -1,9 +1,11 @@
 type firmware_file, fs_type, contextmount_type;
 
-# qcrild databases and state
+# qcrild and netmgrd databases and state
 type radio_vendor_data_file, file_type, data_file_type;
+type netmgr_vendor_data_file, file_type, data_file_type;
 type mediadrm_vendor_data_file, file_type, data_file_type;
 type fpc_data_file, file_type, data_file_type;
+type nfc_vendor_data_file, file_type, data_file_type;
 type persist_block_device, dev_type;
 type sg_device, dev_type;
 

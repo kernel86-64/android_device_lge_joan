@@ -52,12 +52,14 @@ if ! grep -q ' /vendor/firmware_mnt ' /proc/mounts; then
 fi
 
 echo "=== remoteproc bring-up at $(up)"
-# Wait only for the filesystem daemons (rmtfs + tqftpserv) instead of stalling
-# until sys.boot_completed + 10s, so modem/ADSP/Wi-Fi come up during boot.
+# Wait only for the filesystem and sensor-registry daemons (rmtfs + tqftpserv +
+# vendor.sns-reg) instead of stalling until sys.boot_completed + 10s, so SLPI,
+# modem, ADSP and Wi-Fi come up cleanly during boot.
 n=0
 while [ "$n" -lt 60 ]; do
 	if [ "$(getprop init.svc.rmtfs)" = running ] &&
-	   [ "$(getprop init.svc.tqftpserv)" = running ]; then
+	   [ "$(getprop init.svc.tqftpserv)" = running ] &&
+	   [ "$(getprop init.svc.vendor.sns-reg)" = running ]; then
 		break
 	fi
 	sleep 0.5
@@ -98,27 +100,32 @@ publish_wlan() {
 	esac
 }
 
+start_slpi() {
+	load qcom_q6v5_pas || return 1
+	SLPI=$(rproc_find slpi) || SLPI=$(rproc_find 5800000.remoteproc) || return 1
+	if [ "$(cat "$SLPI/state")" = offline ]; then
+		timeout -k 2 30 /system/bin/sh -c 'echo start > "$1/state"' sh "$SLPI" || return 1
+	fi
+	wait_running "$SLPI" 30
+}
+
 start_adsp_clients() {
 	load qcom_q6v5_pas || return 1
-	ADSP=$(rproc_find adsp) || return 1
-	# The ADSP does not auto-boot (the SLPI shares its driver and loads at
-	# boot); start it here, once the filesystem services are ready.
+	ADSP=$(rproc_find adsp) || ADSP=$(rproc_find 17300000.remoteproc) || return 1
+	# Both SLPI and ADSP have qcom,no-auto-boot so pd-mapper and sns-reg are
+	# guaranteed to be listening before either remoteproc boots.
 	if [ "$(cat "$ADSP/state")" = offline ]; then
 		timeout -k 2 30 /system/bin/sh -c 'echo start > "$1/state"' sh "$ADSP" || return 1
 	fi
 	wait_running "$ADSP" 30 || return 1
 	# The SLIMbus NGD controller feeds the WCD934x codec and the sound card
-	# cannot bind without it. Register audio before starting the WLAN client.
+	# cannot bind without it.
 	load slim-qcom-ngd-ctrl || echo "SLIMbus/audio did not come up; see dmesg"
-
-	# Register the WLAN client before starting the modem's WLAN domain.
-	load ath10k_snoc || echo "WLAN driver did not load"
 }
 
-# Register both PAS instances first so pd-mapper can read every .jsn
-# (adsp*/slpi* from qcom_q6v5_pas, modem* from qcom_q6v5_mss). Both
-# processors stay offline: the ADSP has qcom,no-auto-boot and the modem is
-# only started below.
+# Register both PAS instances and MSS first so pd-mapper can read every .jsn
+# (adsp*/slpi* from qcom_q6v5_pas, modem* from qcom_q6v5_mss). All three
+# processors stay offline until pd-mapper is running.
 load qcom_q6v5_pas || echo "PAS driver did not load"
 load qcom_q6v5_mss || echo "MSS driver did not load"
 
@@ -130,9 +137,13 @@ while [ "$(getprop init.svc.pd-mapper)" != running ] && [ "$n" -lt 20 ]; do
 	sleep 0.5
 	n=$((n + 1))
 done
-sleep 1
+sleep 0.5
 
+# Boot SLPI first so SensorsSubHal discovers all 6 IIO sensors early in boot.
+start_slpi || echo "SLPI/sensors did not finish initialization; see dmesg"
 start_adsp_clients || echo "ADSP/audio did not finish initialization; see dmesg"
+# Register the WLAN client independently of ADSP health before starting MSS.
+load ath10k_snoc || echo "WLAN driver did not load"
 # Start the modem after ADSP/audio and the WLAN client are registered.
 start_modem &
 modem_pid=$!

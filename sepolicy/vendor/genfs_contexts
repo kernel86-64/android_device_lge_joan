@@ -1,6 +1,6 @@
 # PMI8998 rear LED, addressed by the mainline SPMI platform bus.
 genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-03/800f000.spmi:pmic@3:led-controller@d300/leds u:object_r:sysfs_joan_torch:s0
-genfscon sysfs /devices/platform/soc@0/a800000.usb/udc/a800000.usb/state u:object_r:sysfs_joan_udc_state:s0
+genfscon sysfs /devices/platform/soc@0/a800000.usb/udc u:object_r:sysfs_udc:s0
 
 # PMI8998 battery fuel-gauge, charger & Type-C PD power_supply
 genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-02/800f000.spmi:pmic@2:fuel-gauge@4000/power_supply u:object_r:sysfs_batteryinfo:s0
@@ -10,11 +10,11 @@ genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-02/800f000.spmi:pmi
 # Adreno 540 GPU sysfs (gpu_model readable by apps/RenderThread)
 genfscon sysfs /devices/platform/soc@0/5000000.gpu/kgsl u:object_r:sysfs_gpu:s0
 
-# SLPI QCOM Sensor Manager IIO devices
-genfscon sysfs /devices/platform/soc@0/5800000.remoteproc/remoteproc/remoteproc0 u:object_r:sysfs_joan_sensors:s0
+# SLPI QCOM Sensor Manager IIO devices (probe-order independent)
+genfscon sysfs /devices/platform/soc@0/5800000.remoteproc/remoteproc u:object_r:sysfs_joan_sensors:s0
 
-# VL53L0X laser autofocus ToF sensor (IIO)
-genfscon sysfs /devices/platform/soc@0/ca0c000.cci/i2c-0/0-0029 u:object_r:sysfs_joan_tof:s0
+# CCI camera I2C bus including VL53L0X laser autofocus ToF sensor (probe-order independent)
+genfscon sysfs /devices/platform/soc@0/ca0c000.cci u:object_r:sysfs_joan_tof:s0
 
 # Adreno 540 GPU devfreq (libperfmgr)
 genfscon sysfs /devices/platform/soc@0/5000000.gpu/devfreq u:object_r:sysfs_kgsl_devfreq:s0
@@ -53,15 +53,31 @@ genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-00/800f000.spmi:pmi
 genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-00/800f000.spmi:pmic@0:rtc@6000/rtc/rtc0/alarmtimer.0.auto/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-00/800f000.spmi:pmic@0:pon@800/800f000.spmi:pmic@0:pon@800:pwrkey/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-02/800f000.spmi:pmic@2:charger@1000/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-02/800f000.spmi:pmic@2:typec@1300/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-02/800f000.spmi:pmic@2:typec@1300/power_supply/tcpm-source-psy-800f000.spmi:pmic@2:typec@1300/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-02/800f000.spmi:pmic@2:charger@1000/power_supply/pmi8998-charger/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/soc@0/800f000.spmi/spmi-0/0-02/800f000.spmi:pmic@2:fuel-gauge@4000/power_supply/qcom-battery/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/c175000.i2c/i2c-2/2-0061/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/c175000.i2c/i2c-2/2-0061/power_supply/idtp9223-wireless/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/gpio-keys/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/fp_fpc1020/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/qseecom_dma/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/c17a000.i2c/i2c-0/0-0028/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/c17a000.i2c/i2c-1/1-0028/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/c17a000.i2c/i2c-2/2-0028/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/c17a000.i2c/i2c-3/3-0028/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/c17a000.i2c/i2c-4/4-0028/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/c17a000.i2c/i2c-5/5-0028/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/c17a000.i2c/i2c-6/6-0028/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/c17a000.i2c/i2c-7/7-0028/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/soc@0/1e40000.ipa/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/soc@0/5800000.remoteproc/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/soc@0/17300000.remoteproc/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/4080000.remoteproc/remoteproc/remoteproc0/4080000.remoteproc:glink-edge/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/4080000.remoteproc/remoteproc/remoteproc1/4080000.remoteproc:glink-edge/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/soc@0/4080000.remoteproc/remoteproc/remoteproc2/4080000.remoteproc:glink-edge/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/4080000.remoteproc/remoteproc/remoteproc3/4080000.remoteproc:glink-edge/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/4080000.remoteproc/remoteproc/remoteproc4/4080000.remoteproc:glink-edge/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/soc@0/10ab000.thermal/wakeup u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/soc@0/18800000.wifi/wakeup u:object_r:sysfs_wakeup:s0
 

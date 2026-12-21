@@ -15,18 +15,23 @@
 /* #define LOG_NDEBUG 0 */
 
 #include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
+#include <sound/asound.h>
 #include <audio_route/audio_route.h>
+#include <cutils/properties.h>
 #include <cutils/str_parms.h>
 #include <hardware/audio.h>
 #include <hardware/hardware.h>
@@ -62,23 +67,36 @@
 
 #define SAMPLE_RATE 48000
 #define OUT_PERIOD_SIZE 960 /* 20 ms */
-#define OUT_PERIOD_COUNT 4
+#define OUT_PERIOD_COUNT 8  /* 160 ms ring absorbs APR/GLINK & CPU idle jitter */
 #define IN_PERIOD_SIZE 960
-#define IN_PERIOD_COUNT 4
+#define IN_PERIOD_COUNT 6
 
 #define PCM_OPEN_RETRIES 10
 #define PCM_OPEN_WAIT_US 20000
+
+#define PROP_QUAD_DAC   "persist.vendor.audio.joan.quad_dac"
+#define PROP_DAC_FILTER "persist.vendor.audio.joan.dac_filter"
+#define PROP_DAC_TYPE   "persist.vendor.audio.joan.dac_type"
+#define PROP_DAC_VOLUME "persist.vendor.audio.joan.dac_volume"
 
 struct joan_audio_device {
     struct audio_hw_device hw_device;
 
     pthread_mutex_t lock; /* lock order: device, then stream */
     int card;
+    int ctl_fd;
     struct audio_route *ar;
     time_t route_retry_after;
+    int wake_pipe[2];
+    pthread_t monitor_thread;
+    bool monitor_running;
+    bool monitor_stop;
     audio_mode_t mode;
     bool mic_mute;
     bool quad_dac;
+    int dac_filter; /* 0..7, default 4 (Apodizing Fast) */
+    int dac_type;   /* -1 = Auto (impedance), 0 = Normal, 1 = High-Z, 2 = AUX */
+    int dac_volume; /* 0..24 (-24..0 dB), default 18 (-6 dB) */
     const char *out_path; /* route applied for the active output, or NULL */
     const char *in_path;
     bool voice_active;
@@ -87,13 +105,15 @@ struct joan_audio_device {
     const char *voice_rx_path;
     const char *voice_tx_path;
     audio_devices_t voice_out_device;
+    int voice_rx_port_idx;
+    bool out_routing_explicit;
     float voice_volume;
     int voice_session;
     int vsid_state_mmode1;
     int vsid_state_mmode2;
     void *qcril_am;
-    struct joan_stream_out *output;
-    struct joan_stream_in *input;
+    struct joan_stream_out *outputs;
+    struct joan_stream_in *inputs;
 };
 
 struct joan_stream_out {
@@ -105,8 +125,10 @@ struct joan_stream_out {
     struct pcm *pcm;
     audio_devices_t devices;
     bool standby;
+    bool downmix;
     uint64_t frames_written;
     uint64_t frames_presented; /* last presentation position reported */
+    struct joan_stream_out *next;
 };
 
 struct joan_stream_in {
@@ -119,7 +141,9 @@ struct joan_stream_in {
     audio_devices_t devices;
     audio_source_t source;
     bool standby;
+    bool upmix_mono;
     uint64_t frames_read;
+    struct joan_stream_in *next;
 };
 
 static const struct pcm_config out_config_default = {
@@ -128,7 +152,12 @@ static const struct pcm_config out_config_default = {
     .period_size = OUT_PERIOD_SIZE,
     .period_count = OUT_PERIOD_COUNT,
     .format = PCM_FORMAT_S16_LE,
-    .start_threshold = OUT_PERIOD_SIZE * 2,
+    /*
+     * Keep start_threshold at 1 period so tinyalsa's single-period XRUN
+     * recovery write immediately restarts Q6ASM instead of leaving ALSA
+     * stalled in SNDRV_PCM_STATE_PREPARED until the next mixer cycle.
+     */
+    .start_threshold = OUT_PERIOD_SIZE,
     .avail_min = OUT_PERIOD_SIZE,
 };
 
@@ -140,6 +169,15 @@ static const struct pcm_config in_config_default = {
     .format = PCM_FORMAT_S16_LE,
     .start_threshold = 1,
 };
+
+#define WIRED_OUT_DEVICES (AUDIO_DEVICE_OUT_WIRED_HEADSET | \
+                           AUDIO_DEVICE_OUT_WIRED_HEADPHONE | \
+                           AUDIO_DEVICE_OUT_LINE)
+
+static int do_out_standby(struct joan_stream_out *out);
+static int do_in_standby(struct joan_stream_in *in);
+static int start_voice_call_locked(struct joan_audio_device *adev);
+static void set_mixer_int(struct mixer *mixer, const char *name, int value);
 
 static int find_card(void)
 {
@@ -162,14 +200,142 @@ static int find_card(void)
     return card;
 }
 
-/* Called with the device lock held, or while constructing the device. */
-static int ensure_routes(struct joan_audio_device *adev)
+static void wake_monitor(struct joan_audio_device *adev)
+{
+    if (adev->wake_pipe[1] >= 0) {
+        char c = 1;
+        (void)TEMP_FAILURE_RETRY(write(adev->wake_pipe[1], &c, 1));
+    }
+}
+
+static bool card_ctl_alive_locked(struct joan_audio_device *adev)
+{
+    int pver = 0;
+
+    if (adev->ctl_fd < 0)
+        return false;
+    return ioctl(adev->ctl_fd, SNDRV_CTL_IOCTL_PVERSION, &pver) == 0;
+}
+
+/*
+ * Tear down every open ALSA fd on the disconnected sound card immediately so
+ * kernel snd_card_disconnect_sync() unblocks and the resurrected card can bind.
+ * Caller holds adev->lock; held_out / held_in indicate any stream lock already
+ * held by the current thread to avoid self-deadlock.
+ */
+static void invalidate_card_locked(struct joan_audio_device *adev,
+                                   struct joan_stream_out *held_out,
+                                   struct joan_stream_in *held_in)
+{
+    if (!adev->ar && adev->ctl_fd < 0 && !adev->voice_rx_pcm && !adev->voice_tx_pcm)
+        return;
+
+    ALOGW("sound card %d disconnected; releasing all ALSA handles", adev->card);
+
+    for (struct joan_stream_out *out = adev->outputs; out; out = out->next) {
+        if (out != held_out)
+            pthread_mutex_lock(&out->lock);
+        if (out->pcm) {
+            pcm_close(out->pcm);
+            out->pcm = NULL;
+        }
+        out->standby = true;
+        if (out != held_out)
+            pthread_mutex_unlock(&out->lock);
+    }
+
+    for (struct joan_stream_in *in = adev->inputs; in; in = in->next) {
+        if (in != held_in)
+            pthread_mutex_lock(&in->lock);
+        if (in->pcm) {
+            pcm_close(in->pcm);
+            in->pcm = NULL;
+        }
+        in->standby = true;
+        in->upmix_mono = false;
+        if (in != held_in)
+            pthread_mutex_unlock(&in->lock);
+    }
+
+    if (adev->voice_rx_pcm) {
+        pcm_close(adev->voice_rx_pcm);
+        adev->voice_rx_pcm = NULL;
+    }
+    if (adev->voice_tx_pcm) {
+        pcm_close(adev->voice_tx_pcm);
+        adev->voice_tx_pcm = NULL;
+    }
+    adev->voice_active = false;
+    adev->out_path = NULL;
+    adev->in_path = NULL;
+    adev->voice_rx_path = NULL;
+    adev->voice_tx_path = NULL;
+
+    if (adev->ar) {
+        audio_route_free(adev->ar);
+        adev->ar = NULL;
+    }
+    if (adev->ctl_fd >= 0) {
+        close(adev->ctl_fd);
+        adev->ctl_fd = -1;
+    }
+    adev->card = -1;
+    adev->route_retry_after = 0;
+    wake_monitor(adev);
+}
+
+static int resolve_auto_dac_type(struct mixer *mixer, audio_devices_t devices)
+{
+    struct mixer_ctl *ctl_l = mixer_get_ctl_by_name(mixer, "HPHL Impedance");
+    struct mixer_ctl *ctl_r = mixer_get_ctl_by_name(mixer, "HPHR Impedance");
+    int zl = ctl_l ? mixer_ctl_get_value(ctl_l, 0) : 0;
+    int zr = ctl_r ? mixer_ctl_get_value(ctl_r, 0) : 0;
+    int z = zl > zr ? zl : zr;
+
+    if (devices & AUDIO_DEVICE_OUT_LINE)
+        return 2; /* AUX */
+    if (z <= 0 || z > 100000)
+        return 0; /* Normal fallback if unmeasured/floating */
+    if (z >= 600)
+        return 2; /* AUX */
+    if (z >= 50)
+        return 1; /* High Impedance (2 Vrms HiFi2) */
+    return 0;     /* Normal (1 Vrms HiFi1) */
+}
+
+static void apply_dac_settings_locked(struct joan_audio_device *adev, audio_devices_t devices)
+{
+    struct mixer *mixer;
+    int hw_type;
+
+    if (adev->card < 0)
+        return;
+    mixer = mixer_open(adev->card);
+    if (!mixer)
+        return;
+    hw_type = adev->dac_type < 0 ? resolve_auto_dac_type(mixer, devices) : adev->dac_type;
+    if (adev->dac_filter >= 0)
+        set_mixer_int(mixer, "Headphone Digital Filter", adev->dac_filter);
+    set_mixer_int(mixer, "Headphone Type", hw_type);
+    if (adev->dac_volume >= 0)
+        set_mixer_int(mixer, "Headphone Analog Volume", adev->dac_volume);
+    mixer_close(mixer);
+}
+
+static int ensure_routes_locked(struct joan_audio_device *adev,
+                                struct joan_stream_out *held_out,
+                                struct joan_stream_in *held_in)
 {
     struct timespec now;
+    char ctl_path[64];
+    int ctl_fd, sub = 1;
     int card;
 
-    if (adev->ar)
-        return 0;
+    if (adev->ar) {
+        if (card_ctl_alive_locked(adev))
+            return 0;
+        invalidate_card_locked(adev, held_out, held_in);
+    }
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
         return -ENODEV;
     if (now.tv_sec < adev->route_retry_after)
@@ -183,18 +349,107 @@ static int ensure_routes(struct joan_audio_device *adev)
     card = find_card();
     if (card < 0)
         return -ENODEV;
-    adev->ar = audio_route_init(card, MIXER_XML_PATH);
-    if (!adev->ar)
+
+    snprintf(ctl_path, sizeof(ctl_path), "/dev/snd/controlC%d", card);
+    ctl_fd = open(ctl_path, O_RDONLY | O_CLOEXEC);
+    if (ctl_fd < 0)
         return -ENODEV;
+    /* Required so snd_ctl_poll() registers on ctl->change_sleep for disconnect wakeup */
+    (void)ioctl(ctl_fd, SNDRV_CTL_IOCTL_SUBSCRIBE_EVENTS, &sub);
+
+    adev->ar = audio_route_init(card, MIXER_XML_PATH);
+    if (!adev->ar) {
+        close(ctl_fd);
+        return -ENODEV;
+    }
     adev->card = card;
+    adev->ctl_fd = ctl_fd;
+    apply_dac_settings_locked(adev, adev->outputs ? adev->outputs->devices : AUDIO_DEVICE_NONE);
     ALOGI("audio routes ready on card %d", card);
+    if (adev->qcril_am)
+        qcril_am_bridge_notify_audio_ready(adev->qcril_am);
+    wake_monitor(adev);
     return 0;
+}
+
+static int ensure_routes(struct joan_audio_device *adev)
+{
+    return ensure_routes_locked(adev, NULL, NULL);
+}
+
+/*
+ * Zero-CPU watcher thread: blocks in poll() on wake_pipe[0] and ctl_fd
+ * (events = 0 so normal EPOLLIN kctl events stay filtered in-kernel and only
+ * EPOLLERR/EPOLLNVAL on snd_card_disconnect() wakes userspace). Immediately
+ * releases all dead ALSA fds to unblock kernel snd_card_disconnect_sync(), and
+ * automatically restores an active voice call once the card re-registers.
+ */
+static void *card_monitor_loop(void *arg)
+{
+    struct joan_audio_device *adev = arg;
+
+    for (;;) {
+        struct pollfd pfds[2];
+        int nfds = 1;
+        int timeout_ms = -1;
+        int rc;
+
+        pthread_mutex_lock(&adev->lock);
+        if (adev->monitor_stop) {
+            pthread_mutex_unlock(&adev->lock);
+            break;
+        }
+        pfds[0].fd = adev->wake_pipe[0];
+        pfds[0].events = POLLIN;
+        pfds[0].revents = 0;
+
+        if (adev->ctl_fd >= 0) {
+            pfds[1].fd = adev->ctl_fd;
+            pfds[1].events = 0; /* wake only on POLLERR | POLLHUP | POLLNVAL */
+            pfds[1].revents = 0;
+            nfds = 2;
+        } else if (adev->mode == AUDIO_MODE_IN_CALL && !adev->voice_active) {
+            timeout_ms = 200;
+        }
+        pthread_mutex_unlock(&adev->lock);
+
+        rc = TEMP_FAILURE_RETRY(poll(pfds, nfds, timeout_ms));
+        if (rc < 0)
+            continue;
+
+        if (pfds[0].revents & POLLIN) {
+            char drain[32];
+            while (read(adev->wake_pipe[0], drain, sizeof(drain)) > 0) {
+            }
+        }
+
+        pthread_mutex_lock(&adev->lock);
+        if (adev->monitor_stop) {
+            pthread_mutex_unlock(&adev->lock);
+            break;
+        }
+        if (nfds == 2 && (pfds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) &&
+            adev->ctl_fd == pfds[1].fd) {
+            invalidate_card_locked(adev, NULL, NULL);
+        }
+        if (adev->mode == AUDIO_MODE_IN_CALL && !adev->voice_active) {
+            adev->route_retry_after = 0;
+            if (ensure_routes_locked(adev, NULL, NULL) == 0) {
+                ALOGI("restoring active voice call after sound card recovery");
+                start_voice_call_locked(adev);
+            }
+        }
+        pthread_mutex_unlock(&adev->lock);
+    }
+    return NULL;
 }
 
 static const char *output_path(audio_devices_t devices, audio_mode_t mode, bool quad_dac)
 {
-    if (devices & (AUDIO_DEVICE_OUT_WIRED_HEADSET | AUDIO_DEVICE_OUT_WIRED_HEADPHONE))
-        return (quad_dac && mode != AUDIO_MODE_IN_CALL) ? "headphones-hifi" : "headphones";
+    if (devices & WIRED_OUT_DEVICES)
+        return (quad_dac && mode != AUDIO_MODE_IN_CALL && mode != AUDIO_MODE_IN_COMMUNICATION)
+                   ? "headphones-hifi"
+                   : "headphones";
     if (devices & AUDIO_DEVICE_OUT_EARPIECE)
         return "earpiece";
     return "speaker";
@@ -202,7 +457,7 @@ static const char *output_path(audio_devices_t devices, audio_mode_t mode, bool 
 
 static const char *voice_rx_path_for(audio_devices_t devices)
 {
-    if (devices & (AUDIO_DEVICE_OUT_WIRED_HEADSET | AUDIO_DEVICE_OUT_WIRED_HEADPHONE))
+    if (devices & WIRED_OUT_DEVICES)
         return "voice-headphones";
     if (devices & AUDIO_DEVICE_OUT_SPEAKER)
         return "voice-speaker";
@@ -218,6 +473,8 @@ static const char *voice_tx_path_for(audio_devices_t devices)
 
 static int voice_rx_port_idx_for(audio_devices_t devices)
 {
+    if (devices & WIRED_OUT_DEVICES)
+        return VOICE_RX_PORT_SLIMBUS_0;
     if (devices & AUDIO_DEVICE_OUT_SPEAKER)
         return VOICE_RX_PORT_TERT_MI2S;
     return VOICE_RX_PORT_SLIMBUS_0;
@@ -273,13 +530,17 @@ static struct pcm *open_pcm(int card, int device, unsigned int flags, struct pcm
     int i;
 
     for (i = 0; i < PCM_OPEN_RETRIES; i++) {
+        errno = 0;
         pcm = pcm_open(card, device, flags, config);
         if (pcm && pcm_is_ready(pcm))
             return pcm;
+        int err = errno;
         ALOGE("cannot open pcm %d,%d: %s", card, device, pcm ? pcm_get_error(pcm) : "?");
         if (pcm)
             pcm_close(pcm);
         pcm = NULL;
+        if (err == ENODEV || err == ENOENT)
+            break;
         usleep(PCM_OPEN_WAIT_US);
     }
     return NULL;
@@ -305,19 +566,38 @@ static int do_out_standby(struct joan_stream_out *out)
     return 0;
 }
 
+static void standby_other_outputs_locked(struct joan_audio_device *adev,
+                                         struct joan_stream_out *except)
+{
+    for (struct joan_stream_out *out = adev->outputs; out; out = out->next) {
+        if (out == except)
+            continue;
+        pthread_mutex_lock(&out->lock);
+        do_out_standby(out);
+        pthread_mutex_unlock(&out->lock);
+    }
+}
+
 static int start_output(struct joan_stream_out *out)
 {
     struct joan_audio_device *adev = out->dev;
+    const char *path;
 
-    if (ensure_routes(adev) != 0)
+    if (ensure_routes_locked(adev, out, NULL) != 0)
         return -ENODEV;
 
-    set_out_route(adev, output_path(out->devices, adev->mode, adev->quad_dac));
+    standby_other_outputs_locked(adev, out);
+
+    path = output_path(out->devices, adev->mode, adev->quad_dac);
+    if (!strcmp(path, "headphones-hifi") && adev->dac_type < 0)
+        apply_dac_settings_locked(adev, out->devices);
+    set_out_route(adev, path);
     out->pcm = open_pcm(adev->card, PCM_PLAYBACK, PCM_OUT | PCM_MONOTONIC, &out->config);
     if (!out->pcm) {
         set_out_route(adev, NULL);
         return -ENODEV;
     }
+    out->downmix = !strcmp(path, "speaker");
     out->standby = false;
     return 0;
 }
@@ -386,13 +666,18 @@ static int out_set_parameters(struct audio_stream *stream, const char *kvpairs)
 
         pthread_mutex_lock(&adev->lock);
         pthread_mutex_lock(&out->lock);
-        if (devices != AUDIO_DEVICE_NONE && devices != out->devices) {
-            const char *path = output_path(devices, adev->mode, adev->quad_dac);
+        if (devices != AUDIO_DEVICE_NONE) {
+            if (adev->mode != AUDIO_MODE_NORMAL && adev->mode != AUDIO_MODE_RINGTONE)
+                adev->out_routing_explicit = true;
+            if (devices != out->devices) {
+                const char *path = output_path(devices, adev->mode, adev->quad_dac);
 
-            /* the route can only change while the frontend is closed */
-            if (!out->standby && path != adev->out_path)
-                do_out_standby(out);
-            out->devices = devices;
+                /* the route can only change while the frontend is closed */
+                if (!out->standby && (path != adev->out_path ||
+                    (adev->voice_active && voice_tx_path_for(devices) != adev->voice_tx_path)))
+                    do_out_standby(out);
+                out->devices = devices;
+            }
         }
         pthread_mutex_unlock(&out->lock);
         if (devices != AUDIO_DEVICE_NONE &&
@@ -460,19 +745,21 @@ static ssize_t out_write(struct audio_stream_out *stream, const void *buffer, si
     struct joan_stream_out *out = (struct joan_stream_out *)stream;
     struct joan_audio_device *adev = out->dev;
     size_t frame_size = audio_stream_out_frame_size(stream);
-    bool downmix;
     int ret = 0;
 
-    pthread_mutex_lock(&adev->lock);
     pthread_mutex_lock(&out->lock);
-    if (out->standby)
-        ret = start_output(out);
-    downmix = adev->out_path && !strcmp(adev->out_path, "speaker");
-    pthread_mutex_unlock(&adev->lock);
+    if (out->standby) {
+        pthread_mutex_unlock(&out->lock);
+        pthread_mutex_lock(&adev->lock);
+        pthread_mutex_lock(&out->lock);
+        if (out->standby)
+            ret = start_output(out);
+        pthread_mutex_unlock(&adev->lock);
+    }
 
     if (ret == 0) {
-        ret = downmix ? write_speaker_pcm(out, buffer, bytes) :
-                        pcm_write(out->pcm, buffer, bytes);
+        ret = out->downmix ? write_speaker_pcm(out, buffer, bytes) :
+                             pcm_write(out->pcm, buffer, bytes);
     }
     if (ret == 0) {
         out->frames_written += bytes / frame_size;
@@ -564,20 +851,46 @@ static int do_in_standby(struct joan_stream_in *in)
             in->pcm = NULL;
         }
         in->standby = true;
+        in->upmix_mono = false;
         set_in_route(adev, NULL);
     }
     return 0;
 }
 
+static void standby_other_inputs_locked(struct joan_audio_device *adev,
+                                        struct joan_stream_in *except)
+{
+    for (struct joan_stream_in *in = adev->inputs; in; in = in->next) {
+        if (in == except)
+            continue;
+        pthread_mutex_lock(&in->lock);
+        do_in_standby(in);
+        pthread_mutex_unlock(&in->lock);
+    }
+}
+
 static int start_input(struct joan_stream_in *in)
 {
     struct joan_audio_device *adev = in->dev;
+    struct pcm_config cfg = in->config;
+    const char *path;
 
-    if (ensure_routes(adev) != 0)
+    if (ensure_routes_locked(adev, NULL, in) != 0)
         return -ENODEV;
 
-    set_in_route(adev, input_path(in->devices, in->config.channels));
-    in->pcm = open_pcm(adev->card, PCM_CAPTURE, PCM_IN | PCM_MONOTONIC, &in->config);
+    standby_other_inputs_locked(adev, in);
+
+    if (adev->voice_active) {
+        /* Share the active 1-channel voice SLIMbus TX backend without altering AIF1_CAP ports */
+        path = "voice-rec-mic";
+        cfg.channels = 1;
+        in->upmix_mono = (in->config.channels == 2);
+    } else {
+        path = input_path(in->devices, in->config.channels);
+        in->upmix_mono = false;
+    }
+    set_in_route(adev, path);
+    in->pcm = open_pcm(adev->card, PCM_CAPTURE, PCM_IN | PCM_MONOTONIC, &cfg);
     if (!in->pcm) {
         set_in_route(adev, NULL);
         return -ENODEV;
@@ -684,14 +997,33 @@ static ssize_t in_read(struct audio_stream_in *stream, void *buffer, size_t byte
     size_t frame_size = audio_stream_in_frame_size(stream);
     int ret = 0;
 
-    pthread_mutex_lock(&adev->lock);
     pthread_mutex_lock(&in->lock);
-    if (in->standby)
-        ret = start_input(in);
-    pthread_mutex_unlock(&adev->lock);
+    if (in->standby) {
+        pthread_mutex_unlock(&in->lock);
+        pthread_mutex_lock(&adev->lock);
+        pthread_mutex_lock(&in->lock);
+        if (in->standby)
+            ret = start_input(in);
+        pthread_mutex_unlock(&adev->lock);
+    }
 
-    if (ret == 0)
-        ret = pcm_read(in->pcm, buffer, bytes);
+    if (ret == 0) {
+        if (in->upmix_mono) {
+            size_t mono_bytes = bytes / 2;
+            ret = pcm_read(in->pcm, buffer, mono_bytes);
+            if (ret == 0) {
+                int16_t *samples = buffer;
+                size_t frames = mono_bytes / sizeof(int16_t);
+                for (size_t i = frames; i > 0; i--) {
+                    int16_t s = samples[i - 1];
+                    samples[2 * (i - 1)] = s;
+                    samples[2 * (i - 1) + 1] = s;
+                }
+            }
+        } else {
+            ret = pcm_read(in->pcm, buffer, bytes);
+        }
+    }
     if (ret != 0) {
         ALOGE_IF(in->pcm, "pcm_read: %s", in->pcm ? pcm_get_error(in->pcm) : "");
         memset(buffer, 0, bytes);
@@ -701,7 +1033,7 @@ static ssize_t in_read(struct audio_stream_in *stream, void *buffer, size_t byte
         pthread_mutex_lock(&in->lock);
         do_in_standby(in);
         pthread_mutex_unlock(&adev->lock);
-    } else if (adev->mic_mute) {
+    } else if (__atomic_load_n(&adev->mic_mute, __ATOMIC_RELAXED)) {
         memset(buffer, 0, bytes);
     }
     in->frames_read += bytes / frame_size;
@@ -794,14 +1126,13 @@ static void apply_voice_volume_locked(struct joan_audio_device *adev)
     if (!mixer)
         return;
 
-    if (adev->voice_out_device & AUDIO_DEVICE_OUT_SPEAKER) {
-        int spk_vol = 2 + (int)(vol * 9.0f + 0.5f); /* 2..11 of 0..15 */
-        set_mixer_int(mixer, "Speaker Playback Volume", spk_vol);
-    } else if (adev->voice_out_device &
-               (AUDIO_DEVICE_OUT_WIRED_HEADSET | AUDIO_DEVICE_OUT_WIRED_HEADPHONE)) {
+    if (adev->voice_out_device & WIRED_OUT_DEVICES) {
         int hp_vol = 54 + (int)(vol * 30.0f + 0.5f); /* -30..0 dB */
         set_mixer_int(mixer, "RX1 Digital Volume", hp_vol);
         set_mixer_int(mixer, "RX2 Digital Volume", hp_vol);
+    } else if (adev->voice_out_device & AUDIO_DEVICE_OUT_SPEAKER) {
+        int spk_vol = 2 + (int)(vol * 9.0f + 0.5f); /* 2..11 of 0..15 */
+        set_mixer_int(mixer, "Speaker Playback Volume", spk_vol);
     } else {
         int ear_vol = 54 + (int)(vol * 34.0f + 0.5f); /* -30..+4 dB */
         set_mixer_int(mixer, "EAR PA Volume", 4);
@@ -839,7 +1170,7 @@ static void restore_default_volumes_locked(struct joan_audio_device *adev)
     set_mixer_int(mixer, "RX0 Digital Volume", 84);
     set_mixer_int(mixer, "RX1 Digital Volume", 84);
     set_mixer_int(mixer, "RX2 Digital Volume", 84);
-    set_mixer_int(mixer, "Speaker Playback Volume", 8);
+    set_mixer_int(mixer, "Speaker Playback Volume", 11);
     set_mixer_int(mixer, "DEC6 Volume", 84);
     set_mixer_int(mixer, "DEC0 Volume", 84);
     mixer_close(mixer);
@@ -867,13 +1198,31 @@ static void set_voice_routes_locked(struct joan_audio_device *adev,
     audio_route_update_mixer(adev->ar);
 }
 
+static void standby_all_streams_locked(struct joan_audio_device *adev)
+{
+    for (struct joan_stream_out *out = adev->outputs; out; out = out->next) {
+        pthread_mutex_lock(&out->lock);
+        do_out_standby(out);
+        pthread_mutex_unlock(&out->lock);
+    }
+    for (struct joan_stream_in *in = adev->inputs; in; in = in->next) {
+        pthread_mutex_lock(&in->lock);
+        do_in_standby(in);
+        pthread_mutex_unlock(&in->lock);
+    }
+}
+
 static void stop_voice_call_locked(struct joan_audio_device *adev)
 {
-    if (!adev->voice_active && !adev->voice_rx_pcm && !adev->voice_tx_pcm)
+    bool was_active = adev->voice_active;
+    bool had_routes = adev->voice_rx_path || adev->voice_tx_path;
+
+    if (!was_active && !adev->voice_rx_pcm && !adev->voice_tx_pcm && !had_routes)
         return;
 
     ALOGI("stopping voice call");
-    set_voice_kctl_int(adev, "Voice Call", 0);
+    if (was_active)
+        set_voice_kctl_int(adev, "Voice Call", 0);
 
     if (adev->voice_rx_pcm) {
         pcm_close(adev->voice_rx_pcm);
@@ -885,7 +1234,8 @@ static void stop_voice_call_locked(struct joan_audio_device *adev)
     }
 
     set_voice_routes_locked(adev, NULL, NULL);
-    restore_default_volumes_locked(adev);
+    if (was_active || had_routes)
+        restore_default_volumes_locked(adev);
     adev->voice_active = false;
 }
 
@@ -920,16 +1270,7 @@ static int start_voice_call_locked(struct joan_audio_device *adev)
     }
 
     /* Put active media streams in standby so backend routing is clean */
-    if (adev->output) {
-        pthread_mutex_lock(&adev->output->lock);
-        do_out_standby(adev->output);
-        pthread_mutex_unlock(&adev->output->lock);
-    }
-    if (adev->input) {
-        pthread_mutex_lock(&adev->input->lock);
-        do_in_standby(adev->input);
-        pthread_mutex_unlock(&adev->input->lock);
-    }
+    standby_all_streams_locked(adev);
 
     rx_path = voice_rx_path_for(adev->voice_out_device);
     tx_path = voice_tx_path_for(adev->voice_out_device);
@@ -939,6 +1280,9 @@ static int start_voice_call_locked(struct joan_audio_device *adev)
           adev->voice_out_device, rx_path, tx_path, adev->voice_session);
 
     set_voice_routes_locked(adev, rx_path, tx_path);
+    /* Program call volume and mic mute before starting backend PCMs to avoid 0 dB pop/leak */
+    apply_voice_volume_locked(adev);
+    apply_voice_mic_mute_locked(adev);
 
     adev->voice_rx_pcm = open_pcm(adev->card, PCM_VOICE_RX,
                                   PCM_OUT | PCM_MONOTONIC, &rx_cfg);
@@ -987,8 +1331,7 @@ static int start_voice_call_locked(struct joan_audio_device *adev)
     }
 
     adev->voice_active = true;
-    apply_voice_volume_locked(adev);
-    apply_voice_mic_mute_locked(adev);
+    adev->voice_rx_port_idx = rx_port_idx;
     return 0;
 
 err:
@@ -996,27 +1339,46 @@ err:
     return -ENODEV;
 }
 
+static audio_devices_t sanitize_voice_out_device(audio_devices_t devices)
+{
+    if (devices & AUDIO_DEVICE_OUT_WIRED_HEADSET)
+        return AUDIO_DEVICE_OUT_WIRED_HEADSET;
+    if (devices & AUDIO_DEVICE_OUT_WIRED_HEADPHONE)
+        return AUDIO_DEVICE_OUT_WIRED_HEADPHONE;
+    if (devices & AUDIO_DEVICE_OUT_LINE)
+        return AUDIO_DEVICE_OUT_LINE;
+    if (devices & AUDIO_DEVICE_OUT_SPEAKER)
+        return AUDIO_DEVICE_OUT_SPEAKER;
+    return AUDIO_DEVICE_OUT_EARPIECE;
+}
+
 static int update_voice_routing_locked(struct joan_audio_device *adev,
                                        audio_devices_t devices)
 {
     const char *new_rx_path;
     const char *new_tx_path;
+    int new_rx_port_idx;
 
     if (devices == AUDIO_DEVICE_NONE)
         return 0;
 
+    devices = sanitize_voice_out_device(devices);
     new_rx_path = voice_rx_path_for(devices);
     new_tx_path = voice_tx_path_for(devices);
+    new_rx_port_idx = voice_rx_port_idx_for(devices);
     adev->voice_out_device = devices;
 
     if (!adev->voice_active)
         return 0;
 
-    if (new_rx_path == adev->voice_rx_path && new_tx_path == adev->voice_tx_path)
+    if (new_rx_path == adev->voice_rx_path &&
+        new_tx_path == adev->voice_tx_path &&
+        new_rx_port_idx == adev->voice_rx_port_idx)
         return 0;
 
     ALOGI("switching voice route to dev=%#x rx=%s tx=%s",
           devices, new_rx_path, new_tx_path);
+    standby_all_streams_locked(adev);
     stop_voice_call_locked(adev);
     return start_voice_call_locked(adev);
 }
@@ -1071,7 +1433,8 @@ static int adev_open_output_stream(struct audio_hw_device *dev, audio_io_handle_
     out->standby = true;
 
     pthread_mutex_lock(&adev->lock);
-    adev->output = out;
+    out->next = adev->outputs;
+    adev->outputs = out;
     pthread_mutex_unlock(&adev->lock);
 
     *stream_out = &out->stream;
@@ -1088,8 +1451,12 @@ static void adev_close_output_stream(struct audio_hw_device *dev,
     pthread_mutex_lock(&out->lock);
     do_out_standby(out);
     pthread_mutex_unlock(&out->lock);
-    if (adev->output == out)
-        adev->output = NULL;
+    for (struct joan_stream_out **pp = &adev->outputs; *pp; pp = &(*pp)->next) {
+        if (*pp == out) {
+            *pp = out->next;
+            break;
+        }
+    }
     pthread_mutex_unlock(&adev->lock);
     pthread_mutex_destroy(&out->lock);
     free(out);
@@ -1165,63 +1532,71 @@ static void handle_vsid_params_locked(struct joan_audio_device *adev,
     }
 }
 
+static void persist_int_prop(const char *prop, int val)
+{
+    char buf[16];
+
+    snprintf(buf, sizeof(buf), "%d", val);
+    property_set(prop, buf);
+}
+
 static int adev_set_parameters(struct audio_hw_device *dev, const char *kvpairs)
 {
     struct joan_audio_device *adev = (struct joan_audio_device *)dev;
     struct str_parms *parms = str_parms_create_str(kvpairs);
-    struct mixer *mixer = NULL;
-    int enabled, ret = 0;
-    static const struct { const char *key; const char *control; int max; } controls[] = {
-        { "joan_dac_filter", "Headphone Digital Filter", 7 },
-        { "joan_dac_type", "Headphone Type", 2 },
-        { "joan_dac_volume", "Headphone Analog Volume", 24 },
-    };
+    int val, ret = 0;
+    bool dac_changed = false;
 
     if (!parms)
         return -ENOMEM;
     pthread_mutex_lock(&adev->lock);
     handle_vsid_params_locked(adev, parms);
-    if (str_parms_get_int(parms, "joan_quad_dac", &enabled) >= 0) {
-        if (enabled != 0 && enabled != 1) {
+    if (str_parms_get_int(parms, "joan_quad_dac", &val) >= 0) {
+        if (val != 0 && val != 1) {
             ret = -EINVAL;
             goto done;
         }
-        if (adev->quad_dac != (bool)enabled) {
-            if (adev->output) {
-                pthread_mutex_lock(&adev->output->lock);
-                do_out_standby(adev->output);
-                pthread_mutex_unlock(&adev->output->lock);
+        if (adev->quad_dac != (bool)val) {
+            ALOGI("quad_dac: %d -> %d", adev->quad_dac, val);
+            for (struct joan_stream_out *out = adev->outputs; out; out = out->next) {
+                pthread_mutex_lock(&out->lock);
+                do_out_standby(out);
+                pthread_mutex_unlock(&out->lock);
             }
-            adev->quad_dac = enabled;
+            adev->quad_dac = val;
         }
+        persist_int_prop(PROP_QUAD_DAC, val);
     }
-    for (size_t i = 0; i < sizeof(controls) / sizeof(controls[0]); i++) {
-        int value;
-        struct mixer_ctl *ctl;
-        if (str_parms_get_int(parms, controls[i].key, &value) < 0)
-            continue;
-        if (value < 0 || value > controls[i].max) {
+    if (str_parms_get_int(parms, "joan_dac_filter", &val) >= 0) {
+        if (val < 0 || val > 7) {
             ret = -EINVAL;
-            break;
+            goto done;
         }
-        if (!mixer && ensure_routes(adev) == 0)
-            mixer = mixer_open(adev->card);
-        if (!mixer) {
-            ret = -ENODEV;
-            break;
-        }
-        ctl = mixer_get_ctl_by_name(mixer, controls[i].control);
-        if (!ctl) {
-            ret = -ENODEV;
-            break;
-        }
-        ret = mixer_ctl_set_value(ctl, 0, value);
-        if (ret)
-            break;
+        adev->dac_filter = val;
+        persist_int_prop(PROP_DAC_FILTER, val);
+        dac_changed = true;
     }
+    if (str_parms_get_int(parms, "joan_dac_type", &val) >= 0) {
+        if (val < -1 || val > 2) {
+            ret = -EINVAL;
+            goto done;
+        }
+        adev->dac_type = val;
+        persist_int_prop(PROP_DAC_TYPE, val);
+        dac_changed = true;
+    }
+    if (str_parms_get_int(parms, "joan_dac_volume", &val) >= 0) {
+        if (val < 0 || val > 24) {
+            ret = -EINVAL;
+            goto done;
+        }
+        adev->dac_volume = val;
+        persist_int_prop(PROP_DAC_VOLUME, val);
+        dac_changed = true;
+    }
+    if (dac_changed && ensure_routes(adev) == 0)
+        apply_dac_settings_locked(adev, adev->outputs ? adev->outputs->devices : AUDIO_DEVICE_NONE);
  done:
-    if (mixer)
-        mixer_close(mixer);
     pthread_mutex_unlock(&adev->lock);
     str_parms_destroy(parms);
     return ret;
@@ -1232,6 +1607,7 @@ static char *adev_get_parameters(const struct audio_hw_device *dev, const char *
     struct joan_audio_device *adev = (struct joan_audio_device *)dev;
     struct str_parms *query = str_parms_create_str(keys);
     struct str_parms *reply = str_parms_create();
+    struct mixer *mixer = NULL;
     char *result;
 
     if (!query || !reply) {
@@ -1253,33 +1629,20 @@ static char *adev_get_parameters(const struct audio_hw_device *dev, const char *
         str_parms_add_int(reply, "joan_quad_dac", adev->quad_dac);
     if (str_parms_has_key(query, "joan_dac_available")) {
         bool available = false;
-        if (ensure_routes(adev) == 0) {
-            struct mixer *mixer = mixer_open(adev->card);
-            if (mixer) {
-                available = mixer_get_ctl_by_name(mixer, "Headphone Mode") != NULL;
-                mixer_close(mixer);
-            }
-        }
+        if (!mixer && ensure_routes(adev) == 0)
+            mixer = mixer_open(adev->card);
+        if (mixer)
+            available = mixer_get_ctl_by_name(mixer, "Headphone Mode") != NULL;
         str_parms_add_int(reply, "joan_dac_available", available);
     }
-    static const struct { const char *key; const char *control; } controls[] = {
-        { "joan_dac_filter", "Headphone Digital Filter" },
-        { "joan_dac_type", "Headphone Type" },
-        { "joan_dac_volume", "Headphone Analog Volume" },
-    };
-    for (size_t i = 0; i < sizeof(controls) / sizeof(controls[0]); i++) {
-        if (!str_parms_has_key(query, controls[i].key))
-            continue;
-        if (ensure_routes(adev) == 0) {
-            struct mixer *mixer = mixer_open(adev->card);
-            if (mixer) {
-                struct mixer_ctl *ctl = mixer_get_ctl_by_name(mixer, controls[i].control);
-                if (ctl)
-                    str_parms_add_int(reply, controls[i].key, mixer_ctl_get_value(ctl, 0));
-                mixer_close(mixer);
-            }
-        }
-    }
+    if (str_parms_has_key(query, "joan_dac_filter"))
+        str_parms_add_int(reply, "joan_dac_filter", adev->dac_filter);
+    if (str_parms_has_key(query, "joan_dac_type"))
+        str_parms_add_int(reply, "joan_dac_type", adev->dac_type);
+    if (str_parms_has_key(query, "joan_dac_volume"))
+        str_parms_add_int(reply, "joan_dac_volume", adev->dac_volume);
+    if (mixer)
+        mixer_close(mixer);
     pthread_mutex_unlock(&adev->lock);
     result = str_parms_to_str(reply);
     str_parms_destroy(query);
@@ -1330,20 +1693,34 @@ static int adev_set_mode(struct audio_hw_device *dev, audio_mode_t mode)
 
     pthread_mutex_lock(&adev->lock);
     ALOGI("set_mode: %d -> %d", adev->mode, mode);
+    if (mode == AUDIO_MODE_NORMAL || mode == AUDIO_MODE_RINGTONE)
+        adev->out_routing_explicit = false;
     adev->mode = mode;
+    for (struct joan_stream_out *out = adev->outputs; out; out = out->next) {
+        pthread_mutex_lock(&out->lock);
+        if (!out->standby &&
+            output_path(out->devices, adev->mode, adev->quad_dac) != adev->out_path)
+            do_out_standby(out);
+        pthread_mutex_unlock(&out->lock);
+    }
     if (mode == AUDIO_MODE_IN_CALL) {
         if (!adev->voice_active) {
             audio_devices_t dev_out = AUDIO_DEVICE_OUT_EARPIECE;
-            if (adev->output &&
-                (adev->output->devices &
-                 (AUDIO_DEVICE_OUT_WIRED_HEADSET | AUDIO_DEVICE_OUT_WIRED_HEADPHONE))) {
-                dev_out = adev->output->devices;
+            if (adev->outputs) {
+                if (adev->outputs->devices & WIRED_OUT_DEVICES)
+                    dev_out = sanitize_voice_out_device(adev->outputs->devices);
+                else if (adev->out_routing_explicit &&
+                         (adev->outputs->devices & AUDIO_DEVICE_OUT_SPEAKER))
+                    dev_out = AUDIO_DEVICE_OUT_SPEAKER;
             }
             adev->voice_out_device = dev_out;
             start_voice_call_locked(adev);
         }
+        wake_monitor(adev);
     } else if (adev->voice_active) {
         stop_voice_call_locked(adev);
+        adev->out_routing_explicit = false;
+        wake_monitor(adev);
     }
     pthread_mutex_unlock(&adev->lock);
     return 0;
@@ -1354,7 +1731,7 @@ static int adev_set_mic_mute(struct audio_hw_device *dev, bool state)
     struct joan_audio_device *adev = (struct joan_audio_device *)dev;
 
     pthread_mutex_lock(&adev->lock);
-    adev->mic_mute = state;
+    __atomic_store_n(&adev->mic_mute, state, __ATOMIC_RELAXED);
     if (adev->voice_active)
         apply_voice_mic_mute_locked(adev);
     pthread_mutex_unlock(&adev->lock);
@@ -1365,7 +1742,7 @@ static int adev_get_mic_mute(const struct audio_hw_device *dev, bool *state)
 {
     const struct joan_audio_device *adev = (const struct joan_audio_device *)dev;
 
-    *state = adev->mic_mute;
+    *state = __atomic_load_n(&adev->mic_mute, __ATOMIC_RELAXED);
     return 0;
 }
 
@@ -1426,7 +1803,8 @@ static int adev_open_input_stream(struct audio_hw_device *dev, audio_io_handle_t
     in->standby = true;
 
     pthread_mutex_lock(&adev->lock);
-    adev->input = in;
+    in->next = adev->inputs;
+    adev->inputs = in;
     pthread_mutex_unlock(&adev->lock);
 
     *stream_in = &in->stream;
@@ -1442,8 +1820,12 @@ static void adev_close_input_stream(struct audio_hw_device *dev, struct audio_st
     pthread_mutex_lock(&in->lock);
     do_in_standby(in);
     pthread_mutex_unlock(&in->lock);
-    if (adev->input == in)
-        adev->input = NULL;
+    for (struct joan_stream_in **pp = &adev->inputs; *pp; pp = &(*pp)->next) {
+        if (*pp == in) {
+            *pp = in->next;
+            break;
+        }
+    }
     pthread_mutex_unlock(&adev->lock);
     pthread_mutex_destroy(&in->lock);
     free(in);
@@ -1484,16 +1866,35 @@ static void joan_qcril_get_params(void *ctx, const char *keys,
 static int adev_close(hw_device_t *device)
 {
     struct joan_audio_device *adev = (struct joan_audio_device *)device;
+    bool monitor_running;
+    void *qcril_am;
 
-    if (adev->qcril_am) {
-        qcril_am_bridge_stop(adev->qcril_am);
-        adev->qcril_am = NULL;
-    }
+    pthread_mutex_lock(&adev->lock);
+    adev->monitor_stop = true;
+    monitor_running = adev->monitor_running;
+    adev->monitor_running = false;
+    wake_monitor(adev);
+    pthread_mutex_unlock(&adev->lock);
+    if (monitor_running)
+        pthread_join(adev->monitor_thread, NULL);
+
+    pthread_mutex_lock(&adev->lock);
+    qcril_am = adev->qcril_am;
+    adev->qcril_am = NULL;
+    pthread_mutex_unlock(&adev->lock);
+    if (qcril_am)
+        qcril_am_bridge_stop(qcril_am);
+
     pthread_mutex_lock(&adev->lock);
     stop_voice_call_locked(adev);
+    invalidate_card_locked(adev, NULL, NULL);
     pthread_mutex_unlock(&adev->lock);
-    if (adev->ar)
-        audio_route_free(adev->ar);
+
+    if (adev->wake_pipe[0] >= 0)
+        close(adev->wake_pipe[0]);
+    if (adev->wake_pipe[1] >= 0)
+        close(adev->wake_pipe[1]);
+    pthread_mutex_destroy(&adev->lock);
     free(adev);
     return 0;
 }
@@ -1534,11 +1935,23 @@ static int adev_open(const hw_module_t *module, const char *name, hw_device_t **
     pthread_mutex_init(&adev->lock, NULL);
     adev->mode = AUDIO_MODE_NORMAL;
     adev->card = -1;
+    adev->ctl_fd = -1;
+    adev->wake_pipe[0] = -1;
+    adev->wake_pipe[1] = -1;
+    adev->quad_dac = property_get_int32(PROP_QUAD_DAC, 0) == 1;
+    adev->dac_filter = property_get_int32(PROP_DAC_FILTER, 4);
+    adev->dac_type = property_get_int32(PROP_DAC_TYPE, -1);
+    adev->dac_volume = property_get_int32(PROP_DAC_VOLUME, 18);
     adev->voice_out_device = AUDIO_DEVICE_OUT_EARPIECE;
     adev->voice_volume = 0.8f;
     adev->voice_session = VOICE_SESSION_MMODE1;
     adev->vsid_state_mmode1 = VOICE_CALL_INACTIVE;
     adev->vsid_state_mmode2 = VOICE_CALL_INACTIVE;
+
+    if (pipe2(adev->wake_pipe, O_CLOEXEC | O_NONBLOCK) != 0) {
+        adev->wake_pipe[0] = -1;
+        adev->wake_pipe[1] = -1;
+    }
 
     /*
      * Without a sound card (ADSP or codec not up) keep running with no
@@ -1548,9 +1961,16 @@ static int adev_open(const hw_module_t *module, const char *name, hw_device_t **
     if (ensure_routes(adev) != 0)
         ALOGW("audio card not ready; streams will retry route initialization");
 
-    adev->qcril_am = qcril_am_bridge_start(&adev->hw_device,
+    void *qcril_am = qcril_am_bridge_start(&adev->hw_device,
                                            joan_qcril_set_params,
                                            joan_qcril_get_params);
+
+    pthread_mutex_lock(&adev->lock);
+    adev->qcril_am = qcril_am;
+    if (adev->wake_pipe[0] >= 0 &&
+        pthread_create(&adev->monitor_thread, NULL, card_monitor_loop, adev) == 0)
+        adev->monitor_running = true;
+    pthread_mutex_unlock(&adev->lock);
 
     *device = &adev->hw_device.common;
     return 0;

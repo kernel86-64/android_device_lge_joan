@@ -31,8 +31,17 @@ fi
 # (~3 full 60 Hz frames), which leaves Adreno stuck at 257 MHz on UI scroll bursts.
 echo 10 > /sys/class/devfreq/5000000.gpu/polling_interval 2>/dev/null || true
 chown system:graphics /dev/kgsl-3d0 /dev/ion
-chmod 666 /dev/kgsl-3d0 /dev/ion /dev/qseecom
-chmod 666 /dev/sg* 2>/dev/null || true
+chmod 666 /dev/kgsl-3d0 /dev/ion
+if [ -e /dev/qseecom ]; then
+    chown system:drmrpc /dev/qseecom 2>/dev/null || true
+    chmod 0660 /dev/qseecom 2>/dev/null || true
+fi
+for sg in /dev/sg*; do
+    if [ -e "$sg" ]; then
+        chown system:system "$sg" 2>/dev/null || true
+        chmod 0660 "$sg" 2>/dev/null || true
+    fi
+done
 for card in /sys/class/drm/card[0-9]*; do
     case "$(readlink "$card/device/driver" 2>/dev/null)" in
         */msm_dpu)

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- LG V30 (joan) on LineageOS 24.0 with a mainline-based Linux 7.3 kernel.
+<!-- LG V30 (joan) on LineageOS 24.0 with a mainline-based Linux kernel.
      Copy into .repo/local_manifests/ of a lineage-24.0 tree, repo sync, then
      run device/lge/joan/apply-patches.sh.
      Everything joan-specific is hosted on github.com/kernel86-64. -->
@@ -12,14 +12,14 @@
            remote="github" revision="8226e18bbd9924e7804c3d3b5ea99b79d9894b37" upstream="lineage-24.0" />
 
   <!-- Bring-up source revisions; Venus remains manual until validated. -->
-  <project path="kernel/lge/joan-7.3" name="kernel86-64/android_kernel_lge_joan"
-           remote="github" revision="80c7e3c652dac306cfcb8dcb6f307f74fe7b634f"
-           upstream="port-7.3-android" />
+  <project path="kernel/lge/joan" name="kernel86-64/android_kernel_lge_joan"
+           remote="github" revision="76cc0fa9de27c091a5908cf6e0f372b70a87acb8"
+           upstream="main" />
   <project path="device/lge/joan/modules/ion_legacy" name="kernel86-64/ion_legacy"
-           remote="github" revision="a8cade0b419b83bfa1e46e38c21ca68e33c70875"
+           remote="github" revision="bc13a9409e915ddde9e21ec5d67497f5ca0218f5"
            upstream="main" />
   <project path="device/lge/joan/modules/kgsl_joan" name="kernel86-64/kgsl_joan"
-           remote="github" revision="292bb5c9bbdb3ffaf29723837e8a898fefe7514c" upstream="joan-7.3" />
+           remote="github" revision="63ba2bea3b073fdea014719ef8139bded79e8bcf" upstream="main" />
 
   <!-- apply-patches.sh applies plain diffs to these projects, so pin them to
        the revisions the diffs were generated against. Keep the build/make

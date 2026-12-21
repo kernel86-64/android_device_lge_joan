@@ -5,6 +5,6 @@ init_daemon_domain(joan_timekeep)
 type joan_time_data_file, file_type, data_file_type;
 
 allow joan_timekeep rtc_device:chr_file r_file_perms;
-allow joan_timekeep self:capability sys_time;
+allow joan_timekeep self:global_capability_class_set sys_time;
 allow joan_timekeep joan_time_data_file:dir create_dir_perms;
 allow joan_timekeep joan_time_data_file:file create_file_perms;
