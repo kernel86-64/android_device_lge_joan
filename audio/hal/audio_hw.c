@@ -67,7 +67,7 @@
 
 #define SAMPLE_RATE 48000
 #define OUT_PERIOD_SIZE 960 /* 20 ms */
-#define OUT_PERIOD_COUNT 8  /* 160 ms ring absorbs APR/GLINK & CPU idle jitter */
+#define OUT_PERIOD_COUNT 6  /* 120 ms ring: absorbs GLINK/CPU jitter without long throttle waves */
 #define IN_PERIOD_SIZE 960
 #define IN_PERIOD_COUNT 6
 
@@ -153,11 +153,11 @@ static const struct pcm_config out_config_default = {
     .period_count = OUT_PERIOD_COUNT,
     .format = PCM_FORMAT_S16_LE,
     /*
-     * Keep start_threshold at 1 period so tinyalsa's single-period XRUN
-     * recovery write immediately restarts Q6ASM instead of leaving ALSA
-     * stalled in SNDRV_PCM_STATE_PREPARED until the next mixer cycle.
+     * Pre-buffer 2 periods (40 ms) before starting Q6ASM so cold starts out of
+     * standby (e.g. notification playback waking mediaserver) do not underrun
+     * on the very first period and trigger back-to-back AudioFlinger throttling.
      */
-    .start_threshold = OUT_PERIOD_SIZE,
+    .start_threshold = OUT_PERIOD_SIZE * 2,
     .avail_min = OUT_PERIOD_SIZE,
 };
 
