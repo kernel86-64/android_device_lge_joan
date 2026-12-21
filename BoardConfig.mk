@@ -103,11 +103,13 @@ TARGET_KERNEL_CONFIG += joan_fbcon.config
 endif
 TARGET_KERNEL_VERSION := 7.4
 # Resolve host Rust toolchain and bindgen (>= 0.72.1) for Linux 7.4+ Rust Binder.
-# kernel.mk overrides PATH with prebuilts, so pass resolved paths explicitly.
-JOAN_RUST_SYSROOT ?= $(shell rustc --print sysroot 2>/dev/null)
-JOAN_RUSTC ?= $(if $(JOAN_RUST_SYSROOT),$(JOAN_RUST_SYSROOT)/bin/rustc,$(shell command -v rustc 2>/dev/null))
+# Soong replaces PATH with out/.path (disallowing rustc/bindgen by bare name),
+# so locate them via $(wildcard ...) on standard locations and query by full path.
+JOAN_RUSTC_PROBE := $(firstword $(wildcard $(HOME)/.rustup/toolchains/stable-*/bin/rustc $(HOME)/.cargo/bin/rustc /usr/local/bin/rustc /usr/bin/rustc))
+JOAN_RUST_SYSROOT ?= $(if $(JOAN_RUSTC_PROBE),$(shell $(JOAN_RUSTC_PROBE) --print sysroot 2>/dev/null))
+JOAN_RUSTC ?= $(if $(JOAN_RUST_SYSROOT),$(JOAN_RUST_SYSROOT)/bin/rustc,$(JOAN_RUSTC_PROBE))
 JOAN_RUST_LIB_SRC ?= $(if $(JOAN_RUST_SYSROOT),$(JOAN_RUST_SYSROOT)/lib/rustlib/src/rust/library)
-JOAN_BINDGEN ?= $(shell command -v bindgen 2>/dev/null || ([ -x "$$HOME/.cargo/bin/bindgen" ] && echo "$$HOME/.cargo/bin/bindgen"))
+JOAN_BINDGEN ?= $(firstword $(wildcard $(HOME)/.cargo/bin/bindgen /usr/local/bin/bindgen /usr/bin/bindgen))
 ifneq ($(JOAN_RUSTC),)
 TARGET_KERNEL_ADDITIONAL_FLAGS += RUSTC=$(JOAN_RUSTC) HOSTRUSTC=$(JOAN_RUSTC)
 endif
