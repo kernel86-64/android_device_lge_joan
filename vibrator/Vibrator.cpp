@@ -41,7 +41,10 @@ class Vibrator : public BnVibrator {
 
     ndk::ScopedAStatus getCapabilities(int32_t* caps) override {
         *caps = IVibrator::CAP_ON_CALLBACK | IVibrator::CAP_PERFORM_CALLBACK |
-                IVibrator::CAP_AMPLITUDE_CONTROL;
+                IVibrator::CAP_AMPLITUDE_CONTROL |
+                IVibrator::CAP_EXTERNAL_CONTROL |
+                IVibrator::CAP_GET_RESONANT_FREQUENCY |
+                IVibrator::CAP_GET_Q_FACTOR;
         return ndk::ScopedAStatus::ok();
     }
 
@@ -117,7 +120,22 @@ class Vibrator : public BnVibrator {
         return ndk::ScopedAStatus::ok();
     }
 
-    ndk::ScopedAStatus setExternalControl(bool) override { UNSUPPORTED; }
+    ndk::ScopedAStatus setExternalControl(bool enabled) override {
+        std::lock_guard<std::mutex> lock(mMutex);
+        if (enabled) {
+            stopLocked();
+        }
+        static constexpr const char* kExtCtrlPath =
+                "/sys/devices/platform/soc@0/c175000.i2c/i2c-2/2-0059/misc/dw7800_haptics/external_control";
+        unique_fd fd(open(kExtCtrlPath, O_WRONLY | O_CLOEXEC));
+        if (fd >= 0) {
+            const char val = enabled ? '1' : '0';
+            (void)write(fd, &val, 1);
+        } else {
+            PLOG(WARNING) << "cannot open " << kExtCtrlPath;
+        }
+        return ndk::ScopedAStatus::ok();
+    }
     ndk::ScopedAStatus getCompositionDelayMax(int32_t*) override { UNSUPPORTED; }
     ndk::ScopedAStatus getCompositionSizeMax(int32_t*) override { UNSUPPORTED; }
     ndk::ScopedAStatus getSupportedPrimitives(std::vector<CompositePrimitive>* p) override {
@@ -137,8 +155,14 @@ class Vibrator : public BnVibrator {
     }
     ndk::ScopedAStatus alwaysOnEnable(int32_t, Effect, EffectStrength) override { UNSUPPORTED; }
     ndk::ScopedAStatus alwaysOnDisable(int32_t) override { UNSUPPORTED; }
-    ndk::ScopedAStatus getResonantFrequency(float*) override { UNSUPPORTED; }
-    ndk::ScopedAStatus getQFactor(float*) override { UNSUPPORTED; }
+    ndk::ScopedAStatus getResonantFrequency(float* resonantFreqHz) override {
+        *resonantFreqHz = 145.0f;
+        return ndk::ScopedAStatus::ok();
+    }
+    ndk::ScopedAStatus getQFactor(float* qFactor) override {
+        *qFactor = 2.0f;
+        return ndk::ScopedAStatus::ok();
+    }
     ndk::ScopedAStatus getFrequencyResolution(float*) override { UNSUPPORTED; }
     ndk::ScopedAStatus getFrequencyMinimum(float*) override { UNSUPPORTED; }
     ndk::ScopedAStatus getBandwidthAmplitudeMap(std::vector<float>*) override { UNSUPPORTED; }
