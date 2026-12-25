@@ -74,10 +74,16 @@
 #define PCM_OPEN_RETRIES 10
 #define PCM_OPEN_WAIT_US 20000
 
-#define PROP_QUAD_DAC   "persist.vendor.audio.joan.quad_dac"
-#define PROP_DAC_FILTER "persist.vendor.audio.joan.dac_filter"
-#define PROP_DAC_TYPE   "persist.vendor.audio.joan.dac_type"
-#define PROP_DAC_VOLUME "persist.vendor.audio.joan.dac_volume"
+#define PROP_QUAD_DAC    "persist.vendor.audio.joan.quad_dac"
+#define PROP_DAC_FILTER  "persist.vendor.audio.joan.dac_filter"
+#define PROP_DAC_TYPE    "persist.vendor.audio.joan.dac_type"
+#define PROP_DAC_VOLUME  "persist.vendor.audio.joan.dac_volume"
+#define PROP_HAPTIC_GAIN "persist.vendor.audio.joan.haptic_gain"
+
+#define HAPTICS_DEV_PATH     "/dev/dw7800_haptics"
+#define HAPTICS_DECIMATION   6 /* 48 kHz -> 8 kHz */
+#define HAPTICS_SILENT_LIMIT 3 /* ~60 ms of silence -> auto-stop */
+#define HAPTICS_DEFAULT_GAIN 3.5f
 
 struct joan_audio_device {
     struct audio_hw_device hw_device;
@@ -124,6 +130,13 @@ struct joan_stream_out {
     struct pcm_config config;
     struct pcm *pcm;
     audio_devices_t devices;
+    audio_channel_mask_t channel_mask;
+    bool has_haptic;
+    int haptic_fd;
+    float haptic_scale;
+    float haptic_gain;
+    unsigned int haptic_silent_periods;
+    bool haptic_active;
     bool standby;
     bool downmix;
     uint64_t frames_written;
@@ -175,6 +188,7 @@ static const struct pcm_config in_config_default = {
                            AUDIO_DEVICE_OUT_LINE)
 
 static int do_out_standby(struct joan_stream_out *out);
+static void haptics_close(struct joan_stream_out *out);
 static int do_in_standby(struct joan_stream_in *in);
 static int start_voice_call_locked(struct joan_audio_device *adev);
 static void set_mixer_int(struct mixer *mixer, const char *name, int value);
@@ -239,6 +253,7 @@ static void invalidate_card_locked(struct joan_audio_device *adev,
             pcm_close(out->pcm);
             out->pcm = NULL;
         }
+        haptics_close(out);
         out->standby = true;
         if (out != held_out)
             pthread_mutex_unlock(&out->lock);
@@ -550,16 +565,54 @@ static int update_voice_routing_locked(struct joan_audio_device *adev, audio_dev
 
 /* ---------------------------------------------------------------- output */
 
+static void haptics_close(struct joan_stream_out *out)
+{
+    if (out->haptic_fd >= 0) {
+        close(out->haptic_fd);
+        out->haptic_fd = -1;
+    }
+    out->haptic_active = false;
+    out->haptic_silent_periods = 0;
+}
+
+static float read_haptic_gain_prop(void)
+{
+    char prop[PROPERTY_VALUE_MAX];
+    char *end = NULL;
+    float gain;
+
+    if (property_get(PROP_HAPTIC_GAIN, prop, "") <= 0)
+        return HAPTICS_DEFAULT_GAIN;
+    gain = strtof(prop, &end);
+    if (end == prop || gain < 0.0f)
+        return HAPTICS_DEFAULT_GAIN;
+    if (gain > 4.0f)
+        gain = 4.0f;
+    return gain;
+}
+
+static int haptics_open_if_needed(struct joan_stream_out *out)
+{
+    if (out->haptic_fd >= 0)
+        return out->haptic_fd;
+    out->haptic_fd = open(HAPTICS_DEV_PATH, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+    if (out->haptic_fd < 0)
+        ALOGW("cannot open %s: %s", HAPTICS_DEV_PATH, strerror(errno));
+    return out->haptic_fd;
+}
+
 /* Must be called with device and stream locks held. */
 static int do_out_standby(struct joan_stream_out *out)
 {
     struct joan_audio_device *adev = out->dev;
 
+    haptics_close(out);
     if (!out->standby) {
         if (out->pcm) {
             pcm_close(out->pcm);
             out->pcm = NULL;
         }
+        haptics_close(out);
         out->standby = true;
         set_out_route(adev, NULL);
     }
@@ -598,6 +651,8 @@ static int start_output(struct joan_stream_out *out)
         return -ENODEV;
     }
     out->downmix = !strcmp(path, "speaker");
+    if (out->has_haptic)
+        out->haptic_gain = read_haptic_gain_prop();
     out->standby = false;
     return 0;
 }
@@ -620,9 +675,9 @@ static size_t out_get_buffer_size(const struct audio_stream *stream)
            audio_stream_out_frame_size((const struct audio_stream_out *)stream);
 }
 
-static audio_channel_mask_t out_get_channels(const struct audio_stream *stream __unused)
+static audio_channel_mask_t out_get_channels(const struct audio_stream *stream)
 {
-    return AUDIO_CHANNEL_OUT_STEREO;
+    return ((const struct joan_stream_out *)stream)->channel_mask;
 }
 
 static audio_format_t out_get_format(const struct audio_stream *stream __unused)
@@ -685,6 +740,18 @@ static int out_set_parameters(struct audio_stream *stream, const char *kvpairs)
             update_voice_routing_locked(adev, devices);
         pthread_mutex_unlock(&adev->lock);
     }
+    if (out->has_haptic) {
+        float scale = 0.0f;
+        if (str_parms_get_float(parms, "haptic_scale", &scale) >= 0) {
+            if (scale < 0.0f)
+                scale = 0.0f;
+            else if (scale > 2.0f)
+                scale = 2.0f;
+            pthread_mutex_lock(&out->lock);
+            out->haptic_scale = scale;
+            pthread_mutex_unlock(&out->lock);
+        }
+    }
     str_parms_destroy(parms);
     return 0;
 }
@@ -740,6 +807,81 @@ static int write_speaker_pcm(struct joan_stream_out *out, const void *buffer, si
     return 0;
 }
 
+static int write_haptic_and_audio_pcm(struct joan_stream_out *out, const void *buffer, size_t bytes)
+{
+    const int16_t *src = buffer;
+    int16_t audio_buf[OUT_PERIOD_SIZE * 2];
+    int8_t haptic_buf[OUT_PERIOD_SIZE / HAPTICS_DECIMATION + 1];
+
+    if (bytes % (3 * sizeof(int16_t)))
+        return -EINVAL;
+
+    while (bytes) {
+        size_t total_frames = bytes / (3 * sizeof(int16_t));
+        size_t frames = total_frames < OUT_PERIOD_SIZE ? total_frames : OUT_PERIOD_SIZE;
+        size_t h_samples = 0;
+        int32_t peak = 0;
+        float scale = out->haptic_scale * out->haptic_gain;
+        int ret;
+
+        for (size_t i = 0; i < frames; i++) {
+            int16_t l = src[3 * i];
+            int16_t r = src[3 * i + 1];
+
+            if (out->downmix) {
+                int16_t m = ((int32_t)l + r) / 2;
+                audio_buf[2 * i] = m;
+                audio_buf[2 * i + 1] = m;
+            } else {
+                audio_buf[2 * i] = l;
+                audio_buf[2 * i + 1] = r;
+            }
+        }
+
+        /* Decimate 48 kHz haptic channel by 6 -> 8 kHz s8 via boxcar average */
+        for (size_t i = 0; i + HAPTICS_DECIMATION <= frames; i += HAPTICS_DECIMATION) {
+            int32_t sum = 0;
+            int32_t val;
+
+            for (size_t k = 0; k < HAPTICS_DECIMATION; k++)
+                sum += src[3 * (i + k) + 2];
+
+            val = (int32_t)((sum / HAPTICS_DECIMATION) * scale) >> 8;
+            if (val > 127)
+                val = 127;
+            else if (val < -127)
+                val = -127;
+
+            if (abs(val) > peak)
+                peak = abs(val);
+            haptic_buf[h_samples++] = (int8_t)val;
+        }
+
+        if (h_samples > 0) {
+            if (peak > 1) {
+                out->haptic_silent_periods = 0;
+                out->haptic_active = true;
+                if (haptics_open_if_needed(out) >= 0)
+                    (void)write(out->haptic_fd, haptic_buf, h_samples);
+            } else if (out->haptic_active) {
+                out->haptic_silent_periods++;
+                if (out->haptic_silent_periods >= HAPTICS_SILENT_LIMIT) {
+                    haptics_close(out);
+                } else if (out->haptic_fd >= 0) {
+                    (void)write(out->haptic_fd, haptic_buf, h_samples);
+                }
+            }
+        }
+
+        ret = pcm_write(out->pcm, audio_buf, frames * 2 * sizeof(int16_t));
+        if (ret)
+            return ret;
+        src += frames * 3;
+        bytes -= frames * 3 * sizeof(int16_t);
+    }
+    return 0;
+}
+
 static ssize_t out_write(struct audio_stream_out *stream, const void *buffer, size_t bytes)
 {
     struct joan_stream_out *out = (struct joan_stream_out *)stream;
@@ -758,8 +900,11 @@ static ssize_t out_write(struct audio_stream_out *stream, const void *buffer, si
     }
 
     if (ret == 0) {
-        ret = out->downmix ? write_speaker_pcm(out, buffer, bytes) :
-                             pcm_write(out->pcm, buffer, bytes);
+        if (out->has_haptic)
+            ret = write_haptic_and_audio_pcm(out, buffer, bytes);
+        else
+            ret = out->downmix ? write_speaker_pcm(out, buffer, bytes) :
+                                 pcm_write(out->pcm, buffer, bytes);
     }
     if (ret == 0) {
         out->frames_written += bytes / frame_size;
@@ -1396,10 +1541,11 @@ static int adev_open_output_stream(struct audio_hw_device *dev, audio_io_handle_
 
     *stream_out = NULL;
     if (config->sample_rate != SAMPLE_RATE || config->format != AUDIO_FORMAT_PCM_16_BIT ||
-        config->channel_mask != AUDIO_CHANNEL_OUT_STEREO) {
+        (config->channel_mask != AUDIO_CHANNEL_OUT_STEREO &&
+         config->channel_mask != AUDIO_CHANNEL_OUT_STEREO_HAPTIC_A)) {
         config->sample_rate = SAMPLE_RATE;
         config->format = AUDIO_FORMAT_PCM_16_BIT;
-        config->channel_mask = AUDIO_CHANNEL_OUT_STEREO;
+        config->channel_mask = AUDIO_CHANNEL_OUT_STEREO_HAPTIC_A;
         return -EINVAL;
     }
 
@@ -1430,6 +1576,11 @@ static int adev_open_output_stream(struct audio_hw_device *dev, audio_io_handle_
     out->dev = adev;
     out->config = out_config_default;
     out->devices = devices;
+    out->channel_mask = config->channel_mask;
+    out->has_haptic = (config->channel_mask & AUDIO_CHANNEL_HAPTIC_ALL) != 0;
+    out->haptic_fd = -1;
+    out->haptic_scale = 1.0f;
+    out->haptic_gain = read_haptic_gain_prop();
     out->standby = true;
 
     pthread_mutex_lock(&adev->lock);

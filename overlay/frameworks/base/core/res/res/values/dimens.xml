@@ -24,4 +24,7 @@
 
     <!-- Height of the status bar -->
     <dimen name="status_bar_height">28dp</dimen>
+
+    <!-- Max amplitude supported by the audio-coupled haptic channel (DW7800 RTP FIFO) -->
+    <item name="config_hapticChannelMaxVibrationAmplitude" format="float" type="dimen">1.0</item>
 </resources>
