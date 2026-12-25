@@ -1,3 +1,5 @@
 # DW7800 haptics is a force-feedback input device
 allow hal_vibrator_default input_device:dir r_dir_perms;
 allow hal_vibrator_default input_device:chr_file rw_file_perms;
+allow hal_vibrator_default sysfs_joan_haptics:dir search;
+allow hal_vibrator_default sysfs_joan_haptics:file rw_file_perms;

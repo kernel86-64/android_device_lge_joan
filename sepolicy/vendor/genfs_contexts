@@ -22,6 +22,9 @@ genfscon sysfs /devices/platform/soc@0/5000000.gpu/devfreq u:object_r:sysfs_kgsl
 # FPC1020 fingerprint sysfs
 genfscon sysfs /devices/virtual/input/lge_fingerprint u:object_r:sysfs_joan_fpc:s0
 
+# DW7800 audio-coupled haptics external_control gate
+genfscon sysfs /devices/platform/soc@0/c175000.i2c/i2c-2/2-0059/misc/dw7800_haptics u:object_r:sysfs_joan_haptics:s0
+
 # Thermal wakeup source
 genfscon sysfs /devices/platform/soc@0/10ae000.thermal/wakeup u:object_r:sysfs_wakeup:s0
 
