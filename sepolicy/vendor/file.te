@@ -9,6 +9,7 @@ type nfc_vendor_data_file, file_type, data_file_type;
 type persist_block_device, dev_type;
 type sg_device, dev_type;
 type dw7800_haptics_device, dev_type;
+type dw7800_vib_device, dev_type;
 
 # Only the rear flash controller; no access to other LED devices.
 type sysfs_joan_torch, fs_type, sysfs_type;

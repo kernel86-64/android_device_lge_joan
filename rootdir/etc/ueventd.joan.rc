@@ -14,6 +14,7 @@ firmware_directories /vendor/firmware/
 # Input (touch, keys, haptics)
 /dev/input/*              0660   root       input
 /dev/dw7800_haptics       0660   audio      audio
+/dev/dw7800_vib           0660   system     system
 /sys/devices/platform/soc@0/c175000.i2c/i2c-2/2-0059/misc/dw7800_haptics external_control 0660 system system
 
 # Backlight

@@ -143,13 +143,13 @@
     <!-- Vibrator pattern for feedback about touching a virtual key -->
     <integer-array name="config_virtualKeyVibePattern">
         <item>0</item>
-        <item>30</item>
+        <item>12</item>
     </integer-array>
 
     <!-- Vibrator pattern for a very short but reliable vibration for soft keyboard tap -->
     <integer-array name="config_keyboardTapVibePattern">
         <item>0</item>
-        <item>30</item>
+        <item>10</item>
     </integer-array>
 
     <!-- Vibrator pattern for feedback about hitting a scroll barrier -->
@@ -281,6 +281,9 @@
          manually by the user. Off by default, since the expected haptic feedback may not be
          available on some devices. -->
     <bool name="config_enableHapticTextHandle">true</bool>
+
+    <!-- Expose Pixel-style keyboard vibration intensity setting -->
+    <bool name="config_keyboardVibrationSettingsSupported">true</bool>
 
     <!-- AIDL IFingerprint/default is declared via VINTF; do not populate legacy HIDL config_biometric_sensors -->
 
