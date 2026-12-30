@@ -159,7 +159,8 @@ PRODUCT_VENDOR_PROPERTIES += \
     debug.hwui.renderer=skiagl \
     debug.renderengine.backend=skiaglthreaded \
     ro.surface_flinger.max_frame_buffer_acquired_buffers=3 \
-    ro.surface_flinger.uclamp.min=440
+    ro.surface_flinger.uclamp.min=440 \
+    ro.charger.enable_suspend=1
 
 PRODUCT_SYSTEM_PROPERTIES += \
     debug.hwui.use_hint_manager=true \
