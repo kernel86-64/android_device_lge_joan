@@ -448,7 +448,10 @@ class Vibrator : public BnVibrator {
     }
 
     ndk::ScopedAStatus setAmplitude(float amplitude) override {
-        if (amplitude <= 0.0f || amplitude > 1.0f) {
+        if (mExternalControl.load(std::memory_order_acquire)) {
+            UNSUPPORTED;
+        }
+        if (amplitude <= 0.0f || amplitude > 1.0f || std::isnan(amplitude)) {
             return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
         }
         mLiveAmplitude.store(amplitude, std::memory_order_relaxed);
@@ -457,6 +460,7 @@ class Vibrator : public BnVibrator {
 
     ndk::ScopedAStatus setExternalControl(bool enabled) override {
         std::lock_guard<std::mutex> lock(mMutex);
+        mExternalControl.store(enabled, std::memory_order_release);
         if (enabled) {
             cancelActiveLocked();
         }
@@ -623,9 +627,13 @@ class Vibrator : public BnVibrator {
                 const auto& a = prim.get<PrimitivePwle::active>();
                 if (a.duration <= 0 || a.duration > kPwleDurationMaxMs ||
                     a.startAmplitude < 0.0f || a.startAmplitude > 1.0f ||
+                    std::isnan(a.startAmplitude) ||
                     a.endAmplitude < 0.0f || a.endAmplitude > 1.0f ||
+                    std::isnan(a.endAmplitude) ||
                     a.startFrequency < kFreqMinHz || a.startFrequency > kFreqMaxHz ||
-                    a.endFrequency < kFreqMinHz || a.endFrequency > kFreqMaxHz) {
+                    std::isnan(a.startFrequency) ||
+                    a.endFrequency < kFreqMinHz || a.endFrequency > kFreqMaxHz ||
+                    std::isnan(a.endFrequency)) {
                     return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
                 }
                 appendSweep(pcm, a.duration, a.startFrequency, a.endFrequency, a.startAmplitude,
@@ -635,7 +643,8 @@ class Vibrator : public BnVibrator {
                 totalMs += a.duration;
             } else if (prim.getTag() == PrimitivePwle::braking) {
                 const auto& b = prim.get<PrimitivePwle::braking>();
-                if (b.duration <= 0 || b.duration > kPwleDurationMaxMs) {
+                if (b.duration <= 0 || b.duration > kPwleDurationMaxMs ||
+                    (b.braking != Braking::NONE && b.braking != Braking::CLAB)) {
                     return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
                 }
                 int32_t remSamples = b.duration * kSamplesPerMs;
@@ -1011,6 +1020,7 @@ class Vibrator : public BnVibrator {
     unique_fd mVibFd;
     int16_t mEffectId = -1;
     std::atomic<float> mLiveAmplitude{1.0f};
+    std::atomic<bool> mExternalControl{false};
     std::atomic<uint64_t> mGeneration{0};
     std::optional<Job> mPendingJob;
     bool mShutdown = false;
