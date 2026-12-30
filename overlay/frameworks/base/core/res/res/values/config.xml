@@ -134,6 +134,18 @@
     <bool name="config_dozeSupportsAodWallpaper">true</bool>
     <string name="config_dozeComponent" translatable="false">com.android.systemui/.doze.DozeService</string>
 
+    <!-- Tap-to-wake (stmfts single/double-tap) and lift-to-check AOD gesture -->
+    <bool name="config_supportDoubleTapWake">true</bool>
+    <string name="config_dozePickupGestureSensorType" translatable="false">android.sensor.pick_up_gesture</string>
+
+    <!-- Pixel-style OLED Extra Dim and Display P3 Color Modes (Natural / Boosted / Adaptive) -->
+    <bool name="config_reduceBrightColorsAvailable">true</bool>
+    <integer-array name="config_availableColorModes">
+        <item>0</item> <!-- COLOR_MODE_NATURAL -->
+        <item>1</item> <!-- COLOR_MODE_BOOSTED -->
+        <item>3</item> <!-- COLOR_MODE_AUTOMATIC (Adaptive) -->
+    </integer-array>
+
     <!-- Vibrator pattern for feedback about a long screen/key press -->
     <integer-array name="config_longPressVibePattern">
         <item>0</item>
