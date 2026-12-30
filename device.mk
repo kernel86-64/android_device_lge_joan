@@ -169,7 +169,8 @@ PRODUCT_SYSTEM_PROPERTIES += \
 # Health (battery from the PMI8998 fuel gauge via power_supply)
 PRODUCT_PACKAGES += \
     android.hardware.health-service.example \
-    android.hardware.health-service.example_recovery
+    android.hardware.health-service.example_recovery \
+    vendor.lineage.health-service.default
 
 # USB port HAL. Gadget functions use UsbHandlerLegacy and our configfs rules;
 # the AIDL example gadget service is a stub that never applies functions.

@@ -19,6 +19,10 @@ firmware_directories /vendor/firmware/
 # Backlight
 /sys/class/backlight/*    brightness       0664   system   system
 /sys/class/leds/*         brightness       0664   system   system
+
+# PMI8998 SMB2 bypass charging / LineageOS Charging Control
+/sys/devices/platform/soc@0/800f000.spmi/spmi-0/0-02/800f000.spmi:pmic@2:charger@1000/power_supply/pmi8998-charger charging_enabled 0664 system system
+/sys/devices/platform/soc@0/800f000.spmi/spmi-0/0-02/800f000.spmi:pmic@2:charger@1000/power_supply/pmi8998-charger charge_behaviour 0664 system system
 # The camera HAL (cameraserver, group camera) drives the flash LED.
 /sys/class/leds/white:flash brightness       0664   system   camera
 /sys/class/leds/white:flash flash_brightness 0664   system   camera

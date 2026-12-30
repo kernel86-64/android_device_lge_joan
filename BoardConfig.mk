@@ -206,5 +206,12 @@ WIFI_HAL_INTERFACE_COMBINATIONS := {{{STA}, 1}, {{P2P}, 1}}, {{{AP}, 1}}
 # Bluetooth (WCN3990 via hci_qca, Linux HCI user channel)
 BOARD_HAVE_BLUETOOTH := true
 
+# LineageOS Charging Control (PMI8998 SMB2 bypass charging)
+$(call soong_config_set,lineage_health,charging_control_charging_path,/sys/class/power_supply/pmi8998-charger/charging_enabled)
+$(call soong_config_set,lineage_health,charging_control_charging_enabled,1)
+$(call soong_config_set,lineage_health,charging_control_charging_disabled,0)
+$(call soong_config_set_bool,lineage_health,charging_control_supports_bypass,true)
+$(call soong_config_set_bool,lineage_health,charging_control_supports_toggle,true)
+
 # Proprietary firmware extracted from the phone
 -include vendor/lge/joan/BoardConfigVendor.mk
