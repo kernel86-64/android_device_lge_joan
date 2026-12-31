@@ -31,7 +31,7 @@ index 8485f94..0dcfafe 100644
  
  	if err != nil {
 diff --git a/config/BoardConfigSoong.mk b/config/BoardConfigSoong.mk
-index 9b0598d..c434f86 100644
+index 55c0a3e..183ed4b 100644
 --- a/config/BoardConfigSoong.mk
 +++ b/config/BoardConfigSoong.mk
 @@ -1,5 +1,14 @@
@@ -48,4 +48,4 @@ index 9b0598d..c434f86 100644
 +
  # Add variables that we wish to make available to soong here.
  EXPORT_TO_SOONG := \
-     KERNEL_ARCH \
+     INLINE_KERNEL_BUILDING \
