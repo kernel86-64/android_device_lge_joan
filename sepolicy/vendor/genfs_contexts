@@ -86,3 +86,6 @@ genfscon sysfs /devices/platform/soc@0/18800000.wifi/wakeup u:object_r:sysfs_wak
 
 # SoC ID sysfs for GNSS HAL
 genfscon sysfs /devices/soc0/soc_id u:object_r:vendor_sysfs_soc:s0
+
+# In-kernel mainline NTFS (fs/ntfs) uses the same SELinux type as exfat
+genfscon ntfs / u:object_r:exfat:s0

@@ -1,0 +1,60 @@
+diff --git a/fs/Ntfs.cpp b/fs/Ntfs.cpp
+index 6be65bc..f6acafc 100644
+--- a/fs/Ntfs.cpp
++++ b/fs/Ntfs.cpp
+@@ -37,7 +37,6 @@ static const char* kMountPath = "/system/bin/mount.ntfs";
+ bool IsSupported() {
+     return access(kMkfsPath, X_OK) == 0
+             && access(kFsckPath, X_OK) == 0
+-            && access(kMountPath, X_OK) == 0
+             && IsFilesystemSupported("ntfs");
+ }
+ 
+@@ -58,8 +57,38 @@ status_t Check(const std::string& source) {
+     }
+ }
+ 
++static status_t DoKernelMount(const std::string& source, const std::string& target, int ownerUid,
++                              int ownerGid, int permMask) {
++    int mountFlags = MS_NODEV | MS_NOSUID | MS_DIRSYNC | MS_NOATIME | MS_NOEXEC;
++    auto mountData = android::base::StringPrintf("uid=%d,gid=%d,fmask=%o,dmask=%o,iocharset=utf8",
++                                                 ownerUid, ownerGid, permMask, permMask);
++
++    if (mount(source.c_str(), target.c_str(), "ntfs", mountFlags, mountData.c_str()) == 0) {
++        LOG(INFO) << "In-kernel ntfs mount OK";
++        return 0;
++    }
++
++    PLOG(WARNING) << "In-kernel ntfs mount failed; attempting read-only";
++    mountFlags |= MS_RDONLY;
++    if (mount(source.c_str(), target.c_str(), "ntfs", mountFlags, mountData.c_str()) == 0) {
++        LOG(INFO) << "In-kernel ntfs read-only mount OK";
++        return 0;
++    }
++
++    return -1;
++}
++
+ status_t Mount(const std::string& source, const std::string& target, int ownerUid, int ownerGid,
+                int permMask) {
++    if (DoKernelMount(source, target, ownerUid, ownerGid, permMask) == 0) {
++        return 0;
++    }
++
++    if (access(kMountPath, X_OK) != 0) {
++        errno = EIO;
++        return -1;
++    }
++
+     auto mountData = android::base::StringPrintf("utf8,uid=%d,gid=%d,fmask=%o,dmask=%o,"
+                                                  "shortname=mixed,nodev,nosuid,dirsync,noatime,"
+                                                  "noexec", ownerUid, ownerGid, permMask, permMask);
+@@ -73,7 +102,7 @@ status_t Mount(const std::string& source, const std::string& target, int ownerUi
+ 
+     int rc = ForkExecvp(cmd);
+     if (rc == 0) {
+-        LOG(INFO) << "Mount OK";
++        LOG(INFO) << "Mount OK (ntfs-3g fallback)";
+         return 0;
+     } else {
+         LOG(ERROR) << "Mount failed (code " << rc << ")";
