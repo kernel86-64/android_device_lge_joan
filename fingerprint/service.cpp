@@ -15,6 +15,7 @@
 #include <dlfcn.h>
 #include <endian.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <hardware/fingerprint.h>
 #include <hardware/hardware.h>
 #include <hardware/hw_auth_token.h>
@@ -26,6 +27,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -45,6 +47,9 @@ namespace {
 
 constexpr const char* kFingerprintHalPath =
         "/vendor/lib64/hw/fingerprint.msm8998.so";
+constexpr const char* kFpcHwResetPath =
+        "/sys/devices/virtual/input/lge_fingerprint/hw_reset";
+constexpr int kOpenMaxAttempts = 15;
 constexpr int32_t kSensorId = 0;
 constexpr int32_t kMaxEnrollmentsPerUser = 5;
 constexpr uint32_t kEnrollTimeoutSec = 60;
@@ -935,9 +940,31 @@ class JoanFingerprint : public BnFingerprint {
             return false;
         }
         hw_device_t* hw = nullptr;
-        int rc = mod->methods->open(mod, FINGERPRINT_HARDWARE_MODULE_ID, &hw);
+        int rc = -1;
+        for (int attempt = 1; attempt <= kOpenMaxAttempts; ++attempt) {
+            hw = nullptr;
+            rc = mod->methods->open(mod, FINGERPRINT_HARDWARE_MODULE_ID, &hw);
+            if (rc == 0 && hw) {
+                break;
+            }
+            ALOGW("fingerprint open() attempt %d/%d failed: %d", attempt,
+                  kOpenMaxAttempts, rc);
+            if (attempt < kOpenMaxAttempts) {
+                int fd = open(kFpcHwResetPath, O_WRONLY | O_CLOEXEC);
+                if (fd >= 0) {
+                    static constexpr char kResetCmd[] = "reset";
+                    (void)write(fd, kResetCmd, sizeof(kResetCmd) - 1);
+                    close(fd);
+                }
+                useconds_t delay_us =
+                        static_cast<useconds_t>(std::min(attempt * 500, 2000)) *
+                        1000U;
+                usleep(delay_us);
+            }
+        }
         if (rc != 0 || !hw) {
-            ALOGE("fingerprint open() failed: %d", rc);
+            ALOGE("fingerprint open() failed after %d attempts: %d",
+                  kOpenMaxAttempts, rc);
             return false;
         }
         dev_ = reinterpret_cast<fingerprint_device_t*>(hw);
