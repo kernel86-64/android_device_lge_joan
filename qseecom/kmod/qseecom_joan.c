@@ -10,6 +10,7 @@
 
 #define pr_fmt(fmt) "qseecom: " fmt
 
+#include <linux/delay.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-mapping.h>
 #include <linux/elf.h>
@@ -889,14 +890,28 @@ static int qsee_ioctl_load_app(struct qsee_dev_handle *data, void __user *argp)
 			req.img_name, req.mdt_len, req.img_len,
 			&img_buf.pa, req.app_arch);
 
-		qsee_scm_lock();
-		ret = qcom_scm_qseecom_raw_call(
-			TZ_OWNER_QSEE_OS, TZ_SVC_APP_MGR, 0x01,
-			SCM_ARGS3(SCM_VAL, SCM_VAL, SCM_VAL), args, res);
-		if (!ret && (res[0] == QSEOS_RESULT_INCOMPLETE ||
-			     res[0] == QSEOS_RESULT_BLOCKED_ON_LISTENER))
-			ret = qsee_process_incomplete(res);
-		qsee_scm_unlock();
+		{
+			int attempt;
+
+			for (attempt = 0; attempt < 5; attempt++) {
+				qsee_scm_lock();
+				ret = qcom_scm_qseecom_raw_call(
+					TZ_OWNER_QSEE_OS, TZ_SVC_APP_MGR, 0x01,
+					SCM_ARGS3(SCM_VAL, SCM_VAL, SCM_VAL),
+					args, res);
+				if (!ret && (res[0] == QSEOS_RESULT_INCOMPLETE ||
+					     res[0] == QSEOS_RESULT_BLOCKED_ON_LISTENER))
+					ret = qsee_process_incomplete(res);
+				qsee_scm_unlock();
+
+				if (ret != -EINVAL && ret != -EBUSY &&
+				    ret != -EAGAIN)
+					break;
+				pr_warn("load TA '%s' SCM transient error %d (attempt %d/5), retrying\n",
+					req.img_name, ret, attempt + 1);
+				msleep(100);
+			}
+		}
 
 		qsee_unpin_dmabuf(&img_buf);
 
@@ -1052,8 +1067,11 @@ static int qsee_send_cmd_common(struct qsee_dev_handle *data,
 		qsee_unpatch_modfd(kaddr, modfd_bufs, modfd_off, modfd_len,
 				   modfd_act);
 
-	if (ret)
+	if (ret) {
+		pr_err("send_cmd app_id=%u (%s) SCM error %d\n",
+		       data->app_id, data->app_name, ret);
 		return ret;
+	}
 	if (res[0] != QSEOS_RESULT_SUCCESS) {
 		pr_err("send_cmd app_id=%u (%s) failed: res=0x%llx\n",
 		       data->app_id, data->app_name, res[0]);
