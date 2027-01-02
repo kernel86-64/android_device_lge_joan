@@ -501,7 +501,7 @@ static int voice_rx_port_idx_for(audio_devices_t devices)
  */
 static const char *input_path(audio_devices_t devices, unsigned int channels)
 {
-    if (devices == AUDIO_DEVICE_IN_WIRED_HEADSET)
+    if ((devices & AUDIO_DEVICE_IN_WIRED_HEADSET) == AUDIO_DEVICE_IN_WIRED_HEADSET)
         return "headset-mic";
     if (channels == 2)
         return "dual-mic";
@@ -729,8 +729,12 @@ static int out_set_parameters(struct audio_stream *stream, const char *kvpairs)
 
                 /* the route can only change while the frontend is closed */
                 if (!out->standby && (path != adev->out_path ||
-                    (adev->voice_active && voice_tx_path_for(devices) != adev->voice_tx_path)))
+                    (adev->voice_active && voice_tx_path_for(devices) != adev->voice_tx_path))) {
                     do_out_standby(out);
+                } else if (!out->standby && path && !strcmp(path, "headphones-hifi")) {
+                    /* Re-apply Auto-Impedance (e.g. late MBHC HEADPHONE -> LINEOUT/AUX) */
+                    apply_dac_settings_locked(adev, devices);
+                }
                 out->devices = devices;
             }
         }
@@ -1032,7 +1036,13 @@ static int start_input(struct joan_stream_in *in)
         in->upmix_mono = (in->config.channels == 2);
     } else {
         path = input_path(in->devices, in->config.channels);
-        in->upmix_mono = false;
+        if (!strcmp(path, "headset-mic")) {
+            /* headset-mic enables 1 SLIM TX port (SLIM TX0); upmix mono for stereo clients */
+            cfg.channels = 1;
+            in->upmix_mono = (in->config.channels == 2);
+        } else {
+            in->upmix_mono = false;
+        }
     }
     set_in_route(adev, path);
     in->pcm = open_pcm(adev->card, PCM_CAPTURE, PCM_IN | PCM_MONOTONIC, &cfg);
