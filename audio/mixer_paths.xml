@@ -82,8 +82,6 @@
         <ctl name="SLIM RX0 MUX" value="AIF1_PB" />
         <ctl name="RX INT0_1 MIX1 INP0" value="RX0" />
         <ctl name="RX INT0_1 INTERP" value="RX INT0_1 MIX1" />
-        <ctl name="RX INT0_2 MUX" value="RX0" />
-        <ctl name="RX INT0_2 INTERP" value="RX INT0_2 MUX" />
         <ctl name="RX INT0 DEM MUX" value="CLSH_DSM_OUT" />
     </path>
 
@@ -95,13 +93,9 @@
         <ctl name="SLIM RX1 MUX" value="AIF1_PB" />
         <ctl name="RX INT1_1 MIX1 INP0" value="RX0" />
         <ctl name="RX INT1_1 INTERP" value="RX INT1_1 MIX1" />
-        <ctl name="RX INT1_2 MUX" value="RX0" />
-        <ctl name="RX INT1_2 INTERP" value="RX INT1_2 MUX" />
         <ctl name="RX INT1 DEM MUX" value="CLSH_DSM_OUT" />
         <ctl name="RX INT2_1 MIX1 INP0" value="RX1" />
         <ctl name="RX INT2_1 INTERP" value="RX INT2_1 MIX1" />
-        <ctl name="RX INT2_2 MUX" value="RX1" />
-        <ctl name="RX INT2_2 INTERP" value="RX INT2_2 MUX" />
         <ctl name="RX INT2 DEM MUX" value="CLSH_DSM_OUT" />
     </path>
 
@@ -155,8 +149,6 @@
         <ctl name="SLIM RX0 MUX" value="AIF1_PB" />
         <ctl name="RX INT0_1 MIX1 INP0" value="RX0" />
         <ctl name="RX INT0_1 INTERP" value="RX INT0_1 MIX1" />
-        <ctl name="RX INT0_2 MUX" value="RX0" />
-        <ctl name="RX INT0_2 INTERP" value="RX INT0_2 MUX" />
         <ctl name="RX INT0 DEM MUX" value="CLSH_DSM_OUT" />
     </path>
 
@@ -168,13 +160,9 @@
         <ctl name="SLIM RX1 MUX" value="AIF1_PB" />
         <ctl name="RX INT1_1 MIX1 INP0" value="RX0" />
         <ctl name="RX INT1_1 INTERP" value="RX INT1_1 MIX1" />
-        <ctl name="RX INT1_2 MUX" value="RX0" />
-        <ctl name="RX INT1_2 INTERP" value="RX INT1_2 MUX" />
         <ctl name="RX INT1 DEM MUX" value="CLSH_DSM_OUT" />
         <ctl name="RX INT2_1 MIX1 INP0" value="RX1" />
         <ctl name="RX INT2_1 INTERP" value="RX INT2_1 MIX1" />
-        <ctl name="RX INT2_2 MUX" value="RX1" />
-        <ctl name="RX INT2_2 INTERP" value="RX INT2_2 MUX" />
         <ctl name="RX INT2 DEM MUX" value="CLSH_DSM_OUT" />
     </path>
 
